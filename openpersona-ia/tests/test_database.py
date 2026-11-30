@@ -1,0 +1,143 @@
+import pytest
+
+from chat_local.database import Database
+
+
+def test_create_chat_and_messages(tmp_path):
+    database = Database(tmp_path / "test.sqlite3")
+    chat_id = database.create_chat("Assistente", "qwen3.5:2b", "Responda em portugues")
+
+    database.add_message(chat_id, "user", "Ola", ["/tmp/foto.png"])
+    database.add_message(
+        chat_id,
+        "assistant",
+        "Oi",
+        thinking="Vou responder.",
+        interrupted=True,
+    )
+
+    chat = database.get_chat(chat_id)
+    messages = database.list_messages(chat_id)
+
+    assert chat["title"] == "Assistente"
+    assert chat["system_prompt"] == "Responda em portugues"
+    assert [message["role"] for message in messages] == ["user", "assistant"]
+    assert messages[0]["image_paths"] == '["/tmp/foto.png"]'
+    assert messages[1]["thinking"] == "Vou responder."
+    assert messages[1]["interrupted"] == 1
+    database.close()
+
+
+def test_update_and_delete_chat(tmp_path):
+    database = Database(tmp_path / "test.sqlite3")
+    chat_id = database.create_chat(
+        "Antigo",
+        "qwen3.5:2b",
+        icon_path="/tmp/antigo.png",
+        fast_mode=True,
+    )
+    database.update_chat(
+        chat_id,
+        "Novo",
+        "qwen3.5:4b",
+        "Sistema",
+        0.3,
+        "/tmp/novo.png",
+        True,
+    )
+
+    assert database.get_chat(chat_id)["title"] == "Novo"
+    assert database.get_chat(chat_id)["model"] == "qwen3.5:4b"
+    assert database.get_chat(chat_id)["icon_path"] == "/tmp/novo.png"
+    assert database.get_chat(chat_id)["fast_mode"] == 1
+
+    database.delete_chat(chat_id)
+    assert database.get_chat(chat_id) is None
+    database.close()
+
+
+def test_add_icon_column_to_existing_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "existing.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """
+        CREATE TABLE chats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            model TEXT NOT NULL,
+            system_prompt TEXT NOT NULL DEFAULT '',
+            temperature REAL NOT NULL DEFAULT 0.7,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            image_paths TEXT NOT NULL DEFAULT '[]',
+            thinking TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    connection.execute(
+        "INSERT INTO chats (title, model) VALUES ('Antigo', 'qwen3.5:2b')"
+    )
+    connection.execute(
+        "INSERT INTO messages (chat_id, role, content) VALUES (1, 'user', 'mensagem antiga')"
+    )
+    connection.commit()
+    connection.close()
+
+    database = Database(path)
+    assert database.get_chat(1)["icon_path"] == ""
+    assert database.get_chat(1)["fast_mode"] == 0
+    assert database.list_messages(1)[0]["image_paths"] == "[]"
+    assert database.list_messages(1)[0]["thinking"] == ""
+    assert database.list_messages(1)[0]["interrupted"] == 0
+    database.close()
+
+
+def test_delete_last_assistant_message(tmp_path):
+    database = Database(tmp_path / "test.sqlite3")
+    chat_id = database.create_chat("Conversa", "qwen3.5:2b")
+    database.add_message(chat_id, "user", "Olá")
+    database.add_message(chat_id, "assistant", "Resposta antiga")
+
+    assert database.delete_last_assistant_message(chat_id)
+    assert [message["role"] for message in database.list_messages(chat_id)] == ["user"]
+    assert not database.delete_last_assistant_message(chat_id)
+    database.close()
+
+
+def test_appearance_settings_defaults_and_persistence(tmp_path):
+    database_path = tmp_path / "settings.sqlite3"
+    database = Database(database_path)
+
+    assert database.get_appearance_settings() == {
+        "theme": "system",
+        "accent_color": "#4f46e5",
+        "font_size": "14",
+        "background_image": "",
+    }
+
+    database.save_appearance_settings("dark", "#22aa77", 20, "/tmp/wallpaper.png")
+    database.close()
+
+    reopened = Database(database_path)
+    assert reopened.get_appearance_settings() == {
+        "theme": "dark",
+        "accent_color": "#22aa77",
+        "font_size": "20",
+        "background_image": "/tmp/wallpaper.png",
+    }
+    with pytest.raises(ValueError):
+        reopened.save_appearance_settings("dark", "#22aa77", 25, "")
+    reopened.close()
