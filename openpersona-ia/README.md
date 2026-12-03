@@ -61,3 +61,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
 Conversas, preferências e imagens anexadas são guardadas em
 `~/.local/share/chat-local/`. As mensagens são enviadas ao serviço Ollama local;
 este aplicativo não usa uma API remota.
+
+## Atenção 
+
+O OPENpersona.ia foi criado como uma ferramenta local de inteligência artificial, com foco em personalização e uso geral. O projeto não foi feito para incentivar atividades ilegais. Cada pessoa é responsável pelo uso que faz de seu próprio programa
