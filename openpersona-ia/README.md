@@ -64,4 +64,10 @@ este aplicativo não usa uma API remota.
 
 ## Atenção 
 
-O OPENpersona.ia foi criado como uma ferramenta local de inteligência artificial, com foco em personalização e uso geral. O projeto não foi feito para incentivar atividades ilegais. Cada pessoa é responsável pelo uso que faz de seu próprio programa
+Uso responsável
+
+O OPENpersona.ia foi criado como uma ferramenta local de inteligência artificial, com foco em personalização e usos gerais, como conversação, estudos e auxílio à programação.
+
+O projeto não foi desenvolvido para incentivar ou promover atividades ilegais ou prejudiciais.
+
+Cada usuário é responsável pela maneira como utiliza o aplicativo e pelo cumprimento das leis aplicáveis.
