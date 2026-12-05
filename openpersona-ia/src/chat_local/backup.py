@@ -4,26 +4,31 @@ import sqlite3
 from pathlib import Path
 from uuid import uuid4
 
-from chat_local.database import Database
+from chat_local.database import APPEARANCE_OPTIONS, DEFAULT_APPEARANCE_SETTINGS, DEFAULT_VOICE_SETTINGS, Database
+from chat_local.export import attachment_display_name
 
 
 BACKUP_FORMAT = "openpersona-chat-backup"
-BACKUP_VERSION = 1
+BACKUP_VERSION = 2
 
 
 def _encode_asset(path: str) -> dict[str, str]:
     file_path = Path(path)
     return {
-        "name": file_path.name,
+        "name": attachment_display_name(path),
         "data": base64.b64encode(file_path.read_bytes()).decode("ascii"),
     }
+
+
+def _optional_asset(path: str) -> dict[str, str] | None:
+    return _encode_asset(path) if path else None
 
 
 def create_backup(database: Database) -> dict:
     chats = []
     for row in database.list_chats():
         chat = dict(row)
-        icon = _encode_asset(chat["icon_path"]) if chat["icon_path"] else None
+        icon = _optional_asset(chat.pop("icon_path"))
         messages = []
         for row_message in database.list_messages(chat["id"]):
             message = dict(row_message)
@@ -37,17 +42,89 @@ def create_backup(database: Database) -> dict:
         chat["icon"] = icon
         chat["messages"] = messages
         chats.append(chat)
+    templates = []
+    for entry in database.list_persona_templates():
+        settings = entry["settings"].copy()
+        templates.append({
+            "name": entry["name"],
+            "settings": settings,
+            "icon": _optional_asset(settings.pop("icon_path", "")),
+        })
+    appearance = database.get_appearance_settings()
+    background = _optional_asset(appearance.pop("background_image"))
     return {
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
         "chats": chats,
+        "persona_templates": templates,
+        "preferences": {
+            "appearance": appearance,
+            "background": background,
+            "voice": database.get_voice_settings(),
+            "simple_mode": database.get_simple_mode(),
+        },
     }
+
+
+def _validated_preferences(source: dict) -> dict:
+    if not isinstance(source, dict) or not isinstance(source.get("simple_mode"), bool):
+        raise ValueError("As preferências do backup estão inválidas.")
+    appearance = source.get("appearance")
+    voice = source.get("voice")
+    appearance_keys = DEFAULT_APPEARANCE_SETTINGS.keys() - {"background_image"}
+    if (
+        not isinstance(appearance, dict)
+        or not isinstance(voice, dict)
+        or not all(isinstance(appearance.get(key), str) for key in appearance_keys)
+        or not all(isinstance(voice.get(key), str) for key in DEFAULT_VOICE_SETTINGS)
+    ):
+        raise ValueError("As preferências de aparência ou voz estão inválidas.")
+    for key, options in APPEARANCE_OPTIONS.items():
+        if appearance[key] not in options:
+            raise ValueError("O backup contém uma opção de aparência desconhecida.")
+    if (
+        not 10 <= int(appearance["font_size"]) <= 24
+        or not 0 <= int(appearance["background_opacity"]) <= 100
+        or not voice["language"].strip()
+        or voice["auto_read"] not in {"0", "1"}
+        or not -1 <= float(voice["rate"]) <= 1
+        or not -1 <= float(voice["pitch"]) <= 1
+        or not 0 <= float(voice["volume"]) <= 1
+    ):
+        raise ValueError("As preferências do backup estão fora dos limites aceitos.")
+    return {
+        "appearance": {key: appearance[key] for key in appearance_keys},
+        "voice": {key: voice[key] for key in DEFAULT_VOICE_SETTINGS},
+        "simple_mode": source["simple_mode"],
+    }
+
+
+def _validated_persona(entry: dict) -> dict:
+    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not entry["name"].strip():
+        raise ValueError("Uma persona da biblioteca está inválida.")
+    settings = entry.get("settings")
+    if not isinstance(settings, dict):
+        raise ValueError("As configurações de uma persona estão inválidas.")
+    text_keys = ("model", "system_prompt", "voice_language", "voice_id")
+    if not all(isinstance(settings.get(key), str) for key in text_keys):
+        raise ValueError("As configurações de uma persona estão inválidas.")
+    temperature = settings.get("temperature")
+    if type(temperature) not in (float, int) or not 0 <= temperature <= 2:
+        raise ValueError("A temperatura de uma persona está inválida.")
+    result = {key: settings[key] for key in text_keys}
+    result.update(
+        temperature=temperature,
+        fast_mode=bool(settings.get("fast_mode", False)),
+        block_repetitive_thinking=bool(settings.get("block_repetitive_thinking", True)),
+    )
+    return {"name": entry["name"], "settings": result}
 
 
 def import_backup(database: Database, backup: dict, attachments_dir: Path) -> int:
     if not isinstance(backup, dict):
         raise ValueError("O arquivo não contém um backup válido.")
-    if backup.get("format") != BACKUP_FORMAT or backup.get("version") != BACKUP_VERSION:
+    version = backup.get("version")
+    if backup.get("format") != BACKUP_FORMAT or type(version) is not int or version not in (1, BACKUP_VERSION):
         raise ValueError("O formato ou a versão do backup não é compatível.")
     source_chats = backup.get("chats")
     if not isinstance(source_chats, list):
@@ -56,16 +133,40 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
     chats_to_import = []
     assets_to_copy = []
 
-    def decode_asset(asset) -> bytes:
+    def restore_asset(asset, default_name: str) -> str:
+        if asset is None:
+            return ""
         if not isinstance(asset, dict):
             raise ValueError("Um arquivo anexado ao backup está inválido.")
         data = asset.get("data")
         if not isinstance(data, str):
             raise ValueError("Um arquivo anexado ao backup está inválido.")
         try:
-            return base64.b64decode(data, validate=True)
+            content = base64.b64decode(data, validate=True)
         except ValueError as exc:
             raise ValueError("Um arquivo anexado ao backup está corrompido.") from exc
+        name = Path(str(asset.get("name", default_name)).replace("\\", "/")).name
+        if not name or "\0" in name:
+            raise ValueError("O nome de um arquivo anexado está inválido.")
+        path = attachments_dir / f"{uuid4().hex}_{name}"
+        assets_to_copy.append((path, content))
+        return str(path)
+
+    templates = []
+    preferences = None
+    if version == BACKUP_VERSION:
+        source_templates = backup.get("persona_templates")
+        if not isinstance(source_templates, list):
+            raise ValueError("A biblioteca de personas do backup está inválida.")
+        for source_template in source_templates:
+            template = _validated_persona(source_template)
+            template["settings"]["icon_path"] = restore_asset(source_template.get("icon"), "persona.png")
+            templates.append(template)
+        source_preferences = backup.get("preferences")
+        preferences = _validated_preferences(source_preferences)
+        preferences["appearance"]["background_image"] = restore_asset(
+            source_preferences.get("background"), "fundo.png"
+        )
 
     for source_chat in source_chats:
         if not isinstance(source_chat, dict):
@@ -84,20 +185,12 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
         if not isinstance(source_messages, list):
             raise ValueError("Uma conversa não contém mensagens válidas.")
 
-        icon = source_chat.get("icon")
-        icon_path = ""
-        if icon is not None:
-            icon_bytes = decode_asset(icon)
-            icon_name = Path(str(icon.get("name", "icon"))).name
-            icon_path = str(attachments_dir / f"{uuid4().hex}_{icon_name}")
-            assets_to_copy.append((Path(icon_path), icon_bytes))
-
         chat = {
             "title": source_chat["title"],
             "model": source_chat["model"],
             "system_prompt": source_chat["system_prompt"],
             "temperature": float(temperature),
-            "icon_path": icon_path,
+            "icon_path": restore_asset(source_chat.get("icon"), "icone.png"),
             "fast_mode": int(bool(source_chat.get("fast_mode", False))),
             "block_repetitive_thinking": int(
                 bool(source_chat.get("block_repetitive_thinking", True))
@@ -115,20 +208,14 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
                 raise ValueError("Uma mensagem do backup está inválida.")
             role = source_message.get("role")
             content = source_message.get("content")
-            if role not in {"user", "assistant", "system"} or not isinstance(
+            if role not in ("user", "assistant", "system") or not isinstance(
                 content, str
             ):
                 raise ValueError("O conteúdo de uma mensagem do backup está inválido.")
             images = source_message.get("images", [])
-            if not isinstance(images, list):
+            if not isinstance(images, list) or any(image is None for image in images):
                 raise ValueError("A lista de imagens de uma mensagem está inválida.")
-            image_paths = []
-            for image in images:
-                image_bytes = decode_asset(image)
-                image_name = Path(str(image.get("name", "image"))).name
-                image_path = attachments_dir / f"{uuid4().hex}_{image_name}"
-                image_paths.append(str(image_path))
-                assets_to_copy.append((image_path, image_bytes))
+            image_paths = [restore_asset(image, "imagem.png") for image in images]
             chat["messages"].append(
                 {
                     "role": role,
@@ -146,9 +233,10 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
         if assets_to_copy:
             attachments_dir.mkdir(parents=True, exist_ok=True)
         for path, content in assets_to_copy:
-            path.write_bytes(content)
-            copied_paths.append(path)
-        return database.import_chats(chats_to_import)
+            with path.open("xb") as file:
+                copied_paths.append(path)
+                file.write(content)
+        return database.import_chats(chats_to_import, templates=templates, preferences=preferences)
     except (OSError, sqlite3.Error):
         for path in copied_paths:
             path.unlink(missing_ok=True)

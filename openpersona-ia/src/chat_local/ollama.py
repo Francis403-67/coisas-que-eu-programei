@@ -40,6 +40,59 @@ class OllamaClient:
             if event_type == "content":
                 yield content
 
+    def choose_chess_move(self, model: str, position: str, legal_moves: tuple[str, ...]) -> str:
+        moves = ", ".join(legal_moves)
+        payload = {
+            "model": model,
+            "stream": False,
+            "think": False,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Play standard chess as the side to move. Return only a JSON object "
+                        'with the field "move" containing one of the listed UCI moves.'
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"Position (FEN): {position}\nLegal UCI moves: {moves}",
+                },
+            ],
+            "format": {
+                "type": "object",
+                "properties": {"move": {"type": "string", "enum": list(legal_moves)}},
+                "required": ["move"],
+                "additionalProperties": False,
+            },
+            "options": {"temperature": 0.2, "num_predict": 48},
+        }
+        try:
+            with request.urlopen(self._chat_request(payload), timeout=150) as response:
+                data = json.load(response)
+        except TimeoutError as exc:
+            raise OllamaError("O modelo demorou demais para jogar. Tente novamente.") from exc
+        except OSError as exc:
+            raise OllamaError("Não foi possível pedir o lance ao Ollama.") from exc
+        except ValueError as exc:
+            raise OllamaError("O Ollama retornou uma resposta inválida para a partida.") from exc
+
+        try:
+            move = json.loads(data["message"]["content"])["move"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise OllamaError("O modelo não devolveu um lance válido.") from exc
+        if not isinstance(move, str) or move not in legal_moves:
+            raise OllamaError("O modelo sugeriu um lance ilegal. O tabuleiro foi preservado.")
+        return move
+
+    def _chat_request(self, payload: dict) -> request.Request:
+        return request.Request(
+            f"{self.base_url}/api/chat",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
     def stream_chat_events(
         self,
         model: str,
@@ -58,12 +111,7 @@ class OllamaClient:
         }
         if think is not None:
             payload["think"] = think
-        req = request.Request(
-            f"{self.base_url}/api/chat",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+        req = self._chat_request(payload)
 
         try:
             response = request.urlopen(req, timeout=300)
@@ -87,6 +135,10 @@ class OllamaClient:
                     content = message.get("content", "")
                     if content:
                         yield "content", content
+                    if chunk.get("done") is True:
+                        return
+                if cancel_event is None or not cancel_event.is_set():
+                    raise OllamaError("A conexão com o Ollama foi encerrada antes do fim da resposta.")
             finally:
                 with self._response_lock:
                     if self._active_response is response:

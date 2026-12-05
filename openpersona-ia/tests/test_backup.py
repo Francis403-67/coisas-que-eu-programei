@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,20 @@ def test_backup_round_trip_preserves_chats_messages_and_attachments(tmp_path):
         thinking="Análise",
         interrupted=True,
     )
+    wallpaper = tmp_path / "wallpaper.png"
+    wallpaper.write_bytes(b"wallpaper data")
+    source.save_appearance_settings(
+        "forest", "#22aa77", 19, str(wallpaper), density="compact",
+        sidebar_position="right", background_mode="cover", background_opacity=50,
+    )
+    source.save_voice_settings("en_US", "en_US::English", -0.2, 0.2, 0.5, True)
+    source.save_simple_mode(True)
+    original_persona = {
+        "model": "qwen3.5:2b", "system_prompt": "Prompt", "temperature": 0.4,
+        "icon_path": str(icon_path), "fast_mode": True, "block_repetitive_thinking": False,
+        "voice_language": "en_US", "voice_id": "en_US::English",
+    }
+    source.save_persona_template("Persona salva", original_persona)
 
     backup = json.loads(json.dumps(create_backup(source)))
     target = Database(tmp_path / "target.sqlite3")
@@ -68,6 +83,21 @@ def test_backup_round_trip_preserves_chats_messages_and_attachments(tmp_path):
     )
     assert imported_messages[1]["thinking"] == "Análise"
     assert imported_messages[1]["interrupted"] == 1
+    appearance = target.get_appearance_settings()
+    restored_wallpaper = Path(appearance.pop("background_image"))
+    assert restored_wallpaper != wallpaper
+    assert restored_wallpaper.read_bytes() == b"wallpaper data"
+    original_appearance = source.get_appearance_settings()
+    original_appearance.pop("background_image")
+    assert appearance == original_appearance
+    assert target.get_voice_settings() == source.get_voice_settings()
+    assert target.get_simple_mode()
+    template = target.list_persona_templates()[0]
+    assert template["name"] == "Persona salva"
+    restored_icon = Path(template["settings"]["icon_path"])
+    assert restored_icon != icon_path
+    assert restored_icon.read_bytes() == b"icon data"
+    assert template["settings"] == {**original_persona, "icon_path": str(restored_icon)}
     source.close()
     target.close()
 
@@ -98,3 +128,45 @@ def test_invalid_backup_is_rejected_without_writing_assets(tmp_path):
     assert database.list_chats() == []
     assert not (tmp_path / "attachments").exists()
     database.close()
+
+
+def test_version_one_backup_still_imports_without_changing_preferences(tmp_path):
+    source = Database(tmp_path / "source.sqlite3")
+    source.create_chat("Conversa antiga", "modelo")
+    backup = create_backup(source)
+    source.close()
+    backup["version"] = 1
+    del backup["preferences"]
+    del backup["persona_templates"]
+
+    target = Database(tmp_path / "target.sqlite3")
+    target.save_simple_mode(True)
+    target.save_appearance_settings("dark", "#000000", 19, "")
+    assert import_backup(target, backup, tmp_path / "attachments") == 1
+    assert target.list_chats()[0]["title"] == "Conversa antiga"
+    assert target.get_simple_mode()
+    assert target.get_appearance_settings()["theme"] == "dark"
+    target.close()
+
+
+def test_restore_rolls_back_conversations_and_wallpaper_on_database_failure(tmp_path):
+    source = Database(tmp_path / "source.sqlite3")
+    source.create_chat("Conversa", "modelo")
+    wallpaper = tmp_path / "source-background.png"
+    wallpaper.write_bytes(b"wallpaper")
+    source.save_appearance_settings("forest", "#22aa77", 20, str(wallpaper))
+    backup = create_backup(source)
+    source.close()
+
+    target = Database(tmp_path / "target.sqlite3")
+    target.connection.executescript("""
+        CREATE TRIGGER fail_restore BEFORE INSERT ON settings
+        WHEN NEW.key = 'theme' BEGIN SELECT RAISE(ABORT, 'restore failure'); END;
+    """)
+    assets = tmp_path / "attachments"
+    with pytest.raises(sqlite3.IntegrityError, match="restore failure"):
+        import_backup(target, backup, assets)
+    assert target.list_chats() == []
+    assert target.get_appearance_settings()["theme"] == "system"
+    assert list(assets.iterdir()) == []
+    target.close()

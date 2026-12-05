@@ -43,19 +43,29 @@ escolha o modelo no seletor.
 - Personas prontas e uma biblioteca para salvar, duplicar e reutilizar as configurações de uma persona em novos chats.
 - Histórico local em SQLite, favoritos, busca por conversas e busca dentro de cada conversa.
 - Respostas em Markdown com ações para copiar, ouvir e copiar código. A regeneração preserva a resposta anterior até a nova terminar com sucesso.
-- Anexos de imagem com modelos que suportam visão, exportação para Markdown ou texto e backup JSON das conversas.
+- Anexos com miniaturas e remoção individual. Use o seletor de arquivos, cole uma imagem ou arraste arquivos para o campo de mensagem. A exportação de conversas pode ser feita em Markdown ou texto.
 - Leitura de respostas com vozes instaladas, voz por persona e opção de leitura automática.
 - Modo simples para manter à vista o histórico, a seleção de modelo e a área de conversa.
 
 ### Geração
 
-Use **Parar geração** para interromper uma resposta e **Continuar resposta interrompida** para retomá-la. Com **Recuperar travamentos**, o app tenta uma vez em modo direto quando o pensamento repete, excede o limite ou termina sem resposta. **Resposta direta** pede ao Ollama que use esse modo desde o início, de acordo com o suporte do modelo.
+Use **Parar geração** para interromper uma resposta. Se a geração for interrompida ou a conexão cair, o trecho recebido fica no histórico. Use **Continuar** junto da última resposta ou **Continuar resposta**, disponível também no modo simples. Com **Recuperar travamentos**, o app tenta uma vez em modo direto quando o pensamento repete, excede o limite ou termina sem resposta. **Resposta direta** pede ao Ollama que use esse modo desde o início, de acordo com o suporte do modelo.
 
 ### Aparência
 
 Em **Aparência**, escolha entre Sistema, Claro, Escuro, Meia-noite, Sépia e Floresta. Ajuste a cor de destaque, a fonte, o tamanho do texto, o espaçamento e o lado da barra de chats. A imagem de fundo tem opacidade ajustável e três modos de encaixe.
 
 As mudanças aparecem na hora. Use **Salvar**, **Cancelar** ou **Restaurar padrões**.
+
+## Backup
+
+**Exportar backup completo** inclui conversas, anexos, biblioteca de personas e preferências de voz e aparência, com a imagem de fundo. **Importar backup** adiciona as conversas e personas e aplica as preferências do arquivo. Backups antigos continuam importando conversas e anexos.
+
+## Xadrez
+
+Abra **Xadrez** no topo da janela para jogar contra um modelo local do Ollama. Escolha o modelo e, para jogar de pretas, mude **Jogar de** e clique em **Nova partida**. Clique na peça e depois na casa destacada para mover.
+
+O tabuleiro valida os lances, incluindo roque, promoção e en passant. O modelo recebe a posição e os lances legais. Se ele não responder com um lance válido, use **Tentar lance novamente**. A partida fica disponível enquanto o app estiver aberto.
 
 ## Testes
 
