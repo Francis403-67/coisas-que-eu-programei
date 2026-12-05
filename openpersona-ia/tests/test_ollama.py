@@ -1,10 +1,13 @@
 from threading import Event, Thread
 
 import json
+from contextlib import closing
 from io import BytesIO
 
+import pytest
+
 from chat_local.app import ChatWorker
-from chat_local.ollama import OllamaClient
+from chat_local.ollama import OllamaClient, OllamaError
 import chat_local.ollama as ollama_module
 
 
@@ -58,6 +61,7 @@ def test_stream_chat_events_emit_thinking_and_content(monkeypatch):
     response = (
         b'{"message":{"role":"assistant","thinking":"Analisando","content":""}}\n'
         b'{"message":{"role":"assistant","thinking":"","content":"Pronto"}}\n'
+        b'{"done":true}\n'
     )
     monkeypatch.setattr(
         ollama_module.request,
@@ -82,7 +86,7 @@ def test_stream_chat_events_can_disable_thinking(monkeypatch):
         "urlopen",
         lambda req, **kwargs: (
             captured.update(payload=json.loads(req.data.decode("utf-8")))
-            or FakeResponse(b'{"message":{"content":"Oi"}}\n')
+            or FakeResponse(b'{"message":{"content":"Oi"},"done":true}\n')
         ),
     )
 
@@ -96,6 +100,17 @@ def test_stream_chat_events_can_disable_thinking(monkeypatch):
 
     assert events == [("content", "Oi")]
     assert captured["payload"]["think"] is False
+
+
+def test_stream_ending_before_done_reports_disconnect(monkeypatch):
+    monkeypatch.setattr(
+        ollama_module.request, "urlopen",
+        lambda *args, **kwargs: FakeResponse(b'{"message":{"content":"Trecho inicial"}}\n'),
+    )
+    with closing(OllamaClient().stream_chat_events("model", [])) as events:
+        assert next(events) == ("content", "Trecho inicial")
+        with pytest.raises(OllamaError, match="antes do fim"):
+            next(events)
 
 
 def test_cancel_current_request_closes_active_response(monkeypatch):
@@ -164,7 +179,7 @@ def test_chat_worker_reports_unexpected_errors():
 
     errors = []
     worker = ChatWorker(BrokenClient(), "model", [], 0.7)
-    worker.failed.connect(errors.append)
+    worker.failed.connect(lambda message, answer, thinking: errors.append(message))
 
     worker.run()
 

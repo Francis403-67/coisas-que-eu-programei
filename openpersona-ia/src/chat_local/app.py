@@ -15,11 +15,13 @@ from time import monotonic
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QLocale, QObject, QSignalBlocker, QSize, QThread, Qt, QUrl, Signal
+from PySide6.QtCore import QIODevice, QLocale, QObject, QSaveFile, QSignalBlocker, QSize, QThread, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
     QIcon,
+    QImage,
+    QImageReader,
     QPalette,
     QPixmap,
     QTextCharFormat,
@@ -57,6 +59,7 @@ from PySide6.QtWidgets import (
 )
 
 from chat_local.appearance import AppearanceDialog, AppearanceRoot, DENSITIES, THEMES, window_styles
+from chat_local.attachments import AttachmentPreview, MessageComposer
 from chat_local.database import Database
 from chat_local.backup import create_backup, import_backup
 from chat_local.export import attachment_display_name, format_chat_export
@@ -139,7 +142,7 @@ class ChatWorker(QObject):
     retrying_without_thinking = Signal(str)
     finished = Signal(str, str)
     cancelled = Signal(str, str, str)
-    failed = Signal(str)
+    failed = Signal(str, str, str)
 
     def __init__(
         self,
@@ -236,7 +239,7 @@ class ChatWorker(QObject):
         if self._cancel_event.is_set():
             self.cancelled.emit(final_answer, final_thinking or first_thinking, self._cancel_reason or "user")
         elif error:
-            self.failed.emit(error)
+            self.failed.emit(error, final_answer, final_thinking or first_thinking)
         elif reason:
             self.cancelled.emit(final_answer, final_thinking or first_thinking, reason)
         else:
@@ -293,6 +296,7 @@ class MainWindow(QMainWindow):
         self.chat_id = None
         self.worker_thread = None
         self.worker = None
+        self.chess_dialog = None
         self.generating_chat_id = None
         self.continuing_message_id = None
         self.regenerating_message_id = None
@@ -304,6 +308,7 @@ class MainWindow(QMainWindow):
         self.persona_voice_language = ""
         self.initial_chat_id = initial_chat_id
         self.pending_images: list[str] = []
+        self.owned_pending_images: set[str] = set()
         self.icon_path = ""
         self.appearance_settings = self.database.get_appearance_settings()
         self.voice_settings = self.database.get_voice_settings()
@@ -368,9 +373,10 @@ class MainWindow(QMainWindow):
         sidebar.addWidget(self.stop_speech_button)
         sidebar.addWidget(configure_voice_button)
         sidebar.addWidget(regenerate_button)
-        self.continue_button = QPushButton("Continuar resposta interrompida")
+        self.continue_button = QPushButton("Continuar resposta")
         self.continue_button.clicked.connect(self.continue_response)
         self.continue_button.setEnabled(False)
+        self.continue_button.hide()
         self.simple_mode_hidden_widgets = [
             self.chat_search,
             self.favorite_chat_button,
@@ -384,10 +390,8 @@ class MainWindow(QMainWindow):
             self.stop_speech_button,
             configure_voice_button,
             regenerate_button,
-            self.continue_button,
             delete_chat_button,
         ]
-        sidebar.addWidget(self.continue_button)
         sidebar.addWidget(delete_chat_button)
 
         content = QVBoxLayout()
@@ -401,6 +405,9 @@ class MainWindow(QMainWindow):
         appearance_button = QPushButton("Aparência")
         appearance_button.clicked.connect(self.open_appearance_settings)
         model_layout.addWidget(appearance_button)
+        chess_button = QPushButton("Xadrez")
+        chess_button.clicked.connect(self.open_chess)
+        model_layout.addWidget(chess_button)
         self.simple_mode_button = QPushButton("Modo simples")
         self.simple_mode_button.setCheckable(True)
         self.simple_mode_button.toggled.connect(self.set_simple_mode)
@@ -492,8 +499,11 @@ class MainWindow(QMainWindow):
         self.simple_mode_hidden_widgets.extend(
             [self.persona_panel, self.message_search_panel]
         )
-        self.input_edit = QTextEdit()
+        self.input_edit = MessageComposer()
         self.input_edit.setObjectName("inputEdit")
+        self.input_edit.setPlaceholderText("Escreva uma mensagem ou arraste uma imagem…")
+        self.input_edit.image_files_added.connect(self.add_message_images)
+        self.input_edit.clipboard_image_added.connect(self.add_clipboard_image)
         self.default_chat_font = self.messages_edit.font()
         attachment_row = QHBoxLayout()
         attach_button = QPushButton("Anexar imagens")
@@ -501,6 +511,8 @@ class MainWindow(QMainWindow):
         clear_attachments_button = QPushButton("Limpar anexos")
         clear_attachments_button.clicked.connect(self.clear_pending_images)
         self.attachment_label = QLabel("Nenhuma imagem anexada")
+        self.attachment_preview = AttachmentPreview()
+        self.attachment_preview.remove_requested.connect(self.remove_pending_image)
         attachment_row.addWidget(attach_button)
         attachment_row.addWidget(clear_attachments_button)
         attachment_row.addWidget(self.attachment_label, 1)
@@ -529,9 +541,11 @@ class MainWindow(QMainWindow):
         content.addWidget(self.message_search_panel)
         content.addWidget(self.messages_edit, 1)
         content.addLayout(attachment_row)
+        content.addWidget(self.attachment_preview)
         content.addWidget(self.input_edit)
         send_controls = QHBoxLayout()
         send_controls.addWidget(self.send_button)
+        send_controls.addWidget(self.continue_button)
         send_controls.addWidget(self.abort_button)
         content.addLayout(send_controls)
         content.addWidget(self.status_label)
@@ -564,6 +578,24 @@ class MainWindow(QMainWindow):
             widget.setVisible(not self.simple_mode)
         if self.simple_mode:
             self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
+
+    def open_chess(self):
+        if self.chess_dialog is None:
+            try:
+                from chat_local.chess_game import ChessDialog
+            except ModuleNotFoundError as exc:
+                if exc.name != "Chessnut":
+                    raise
+                QMessageBox.warning(
+                    self, "Xadrez",
+                    "O tabuleiro precisa do Chessnut. Reinstale as dependências com pip install -e .",
+                )
+                return
+            models = [self.model_combo.itemText(index) for index in range(self.model_combo.count())]
+            self.chess_dialog = ChessDialog(self, self.ollama, models, self.model_combo.currentText())
+        self.chess_dialog.show()
+        self.chess_dialog.raise_()
+        self.chess_dialog.activateWindow()
 
     def open_appearance_settings(self):
         dialog = AppearanceDialog(self, self.appearance_settings)
@@ -605,7 +637,8 @@ class MainWindow(QMainWindow):
         self.sidebar_layout.setSpacing(min(spacing, 6))
         self.content_layout.setSpacing(spacing)
         self.chat_list.setIconSize(QSize(icon_size, icon_size))
-        self.input_edit.setFixedHeight(editor_height)
+        self.composer_height = editor_height
+        self.fit_composer_height()
 
         font = QFont(self.default_chat_font)
         if settings["font_family"]:
@@ -1009,6 +1042,7 @@ class MainWindow(QMainWindow):
             and self.worker_thread is None
         )
         self.continue_button.setEnabled(can_continue)
+        self.continue_button.setVisible(can_continue)
 
     def show_saved_thinking(self, thinking: str):
         self.thinking_edit.setPlainText(thinking)
@@ -1404,42 +1438,79 @@ class MainWindow(QMainWindow):
             self,
             "Anexar imagens à mensagem",
             "",
-            "Imagens (*.png *.jpg *.jpeg)",
+            "Imagens (*.png *.jpg *.jpeg *.webp)",
         )
-        if not paths:
-            return
+        self.add_message_images(paths)
 
-        self.attachments_dir.mkdir(parents=True, exist_ok=True)
+    def add_message_images(self, paths: list[str]):
         for path in paths:
-            pixmap = QPixmap(path)
-            if pixmap.isNull():
-                QMessageBox.warning(
-                    self,
-                    "Imagem inválida",
-                    f"Não foi possível abrir a imagem: {Path(path).name}",
-                )
+            reader = QImageReader(path)
+            if not reader.canRead() or bytes(reader.format()).lower() not in {b"png", b"jpeg", b"webp"}:
+                self.status_label.setText(f"Não foi possível abrir a imagem {Path(path).name}.")
                 continue
             destination = self.attachments_dir / f"{uuid4().hex}_{Path(path).name}"
             try:
+                self.attachments_dir.mkdir(parents=True, exist_ok=True)
+                self.owned_pending_images.add(str(destination))
                 shutil.copyfile(path, destination)
             except OSError as exc:
-                QMessageBox.warning(
-                    self,
-                    "Falha ao anexar imagem",
-                    f"Não foi possível copiar {Path(path).name}: {exc}",
-                )
+                self.discard_pending_file(str(destination))
+                self.status_label.setText(f"Falha ao anexar {Path(path).name}.")
+                self.status_label.setToolTip(str(exc))
                 continue
             self.pending_images.append(str(destination))
         self.update_attachment_label()
 
+    def add_clipboard_image(self, image: QImage):
+        destination = self.attachments_dir / f"{uuid4().hex}_imagem-colada.png"
+        try:
+            self.attachments_dir.mkdir(parents=True, exist_ok=True)
+            self.owned_pending_images.add(str(destination))
+            if not image.save(str(destination), "PNG"):
+                raise OSError("O formato da imagem não pôde ser salvo.")
+        except OSError as exc:
+            self.discard_pending_file(str(destination))
+            self.status_label.setText("Falha ao anexar a imagem da área de transferência.")
+            self.status_label.setToolTip(str(exc))
+            return
+        self.pending_images.append(str(destination))
+        self.update_attachment_label()
+
     def update_attachment_label(self):
-        names = [attachment_display_name(path) for path in self.pending_images]
-        self.attachment_label.setText(", ".join(names) if names else "Nenhuma imagem anexada")
+        count = len(self.pending_images)
+        text = {0: "Nenhuma imagem anexada", 1: "1 imagem anexada"}.get(count, f"{count} imagens anexadas")
+        self.attachment_label.setText(text)
+        self.attachment_preview.set_paths(self.pending_images)
+        self.fit_composer_height()
+
+    def fit_composer_height(self):
+        height = self.composer_height
+        if self.pending_images:
+            height = max(56, height - 20)
+        self.input_edit.setFixedHeight(height)
+
+    def discard_pending_file(self, path: str):
+        if path not in self.owned_pending_images:
+            return
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError as exc:
+            self.status_label.setText("Não foi possível excluir uma cópia temporária.")
+            self.status_label.setToolTip(str(exc))
+        else:
+            self.owned_pending_images.remove(path)
+
+    def remove_pending_image(self, path: str):
+        if path in self.pending_images:
+            self.pending_images.remove(path)
+            self.discard_pending_file(path)
+            self.update_attachment_label()
 
     def clear_pending_images(self):
+        for path in self.owned_pending_images.copy():
+            self.discard_pending_file(path)
         self.pending_images.clear()
-        if hasattr(self, "attachment_label"):
-            self.update_attachment_label()
+        self.update_attachment_label()
 
     def export_current_chat(self):
         if self.chat_id is None:
@@ -1489,11 +1560,13 @@ class MainWindow(QMainWindow):
             path += ".json"
         try:
             backup = create_backup(self.database)
-            Path(path).write_text(
-                json.dumps(backup, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        except (OSError, ValueError) as exc:
+            payload = json.dumps(backup, ensure_ascii=False, indent=2).encode("utf-8")
+            file = QSaveFile(path)
+            if not file.open(QIODevice.OpenModeFlag.WriteOnly):
+                raise OSError(file.errorString())
+            if file.write(payload) != len(payload) or not file.commit():
+                raise OSError(file.errorString())
+        except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(
                 self,
                 "Falha ao exportar backup",
@@ -1533,10 +1606,18 @@ class MainWindow(QMainWindow):
             return
         self.chat_search.clear()
         self.load_chats()
+        self.stop_speech()
+        self.appearance_settings = self.database.get_appearance_settings()
+        self.voice_settings = self.database.get_voice_settings()
+        self.simple_mode = self.database.get_simple_mode()
+        self.apply_appearance()
+        self.apply_simple_mode()
+        self.apply_chat_voice_settings()
         QMessageBox.information(
             self,
             "Backup importado",
-            f"{imported_count} conversa(s) importada(s).",
+            f"{imported_count} conversa(s) importada(s)."
+            + (" As personas e as preferências do backup foram restauradas." if "preferences" in backup else ""),
         )
 
     def copy_last_response(self):
@@ -1694,6 +1775,8 @@ class MainWindow(QMainWindow):
                 if self.code_from_markdown(markdown):
                     actions.append(("code", "Copiar código"))
             if can_regenerate:
+                if interrupted:
+                    actions.append(("continue", "Continuar"))
                 actions.append(("regenerate", "Regenerar resposta"))
             if actions:
                 self.messages_edit.append(" &nbsp; ".join(
@@ -1728,6 +1811,8 @@ class MainWindow(QMainWindow):
             return
         if action == "regenerate" and message["id"] == messages[-1]["id"]:
             self.regenerate_response()
+        elif action == "continue" and message["id"] == messages[-1]["id"]:
+            self.continue_response()
         elif action == "speak":
             if self.speech is None:
                 self.status_label.setText("Nenhum mecanismo de voz está disponível. Confira Configurar voz.")
@@ -1756,6 +1841,7 @@ class MainWindow(QMainWindow):
 
         image_paths = self.pending_images.copy()
         self.database.add_message(self.chat_id, "user", content, image_paths)
+        self.owned_pending_images.difference_update(image_paths)
         self.render_current_chat()
         self.input_edit.clear()
         self.clear_pending_images()
@@ -1863,6 +1949,7 @@ class MainWindow(QMainWindow):
         self.thinking_toggle.setEnabled(True)
         self.thinking_toggle.setText("Aguardando pensamento do modelo...")
         self.status_label.setText("Aguardando resposta do modelo...")
+        self.status_label.setToolTip("")
         self.send_button.setEnabled(False)
         self.abort_button.setEnabled(True)
         self.abort_button.show()
@@ -2004,13 +2091,22 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Resposta vazia", details)
         self.cleanup_worker()
 
-    def finish_cancelled(self, answer: str, thinking: str, reason: str):
+    def save_interrupted_response(self, answer: str, thinking: str) -> bool:
         chat_id = self.generating_chat_id
         continuing = self.continuing_message_id is not None
-        if chat_id is not None and (answer or thinking or continuing):
+        saved_partial = (
+            chat_id is not None
+            and self.regenerating_message_id is None
+            and bool(answer.strip() or thinking.strip())
+        )
+        if chat_id is not None and (saved_partial or continuing):
             self.save_response(chat_id, answer, thinking, interrupted=True)
         if chat_id == self.chat_id and chat_id is not None:
             self.render_current_chat(keep_thinking_open=True)
+        return saved_partial
+
+    def finish_cancelled(self, answer: str, thinking: str, reason: str):
+        self.save_interrupted_response(answer, thinking)
         status = {
             "repetition": "A geração parou porque o pensamento entrou em repetição.",
             "thinking_limit": "A geração parou porque o pensamento atingiu o limite.",
@@ -2019,20 +2115,17 @@ class MainWindow(QMainWindow):
         self.status_label.setText(status.get(reason, "Geração interrompida."))
         self.cleanup_worker()
 
-    def fail_response(self, message: str):
-        if self.regenerating_message_id is not None and self.generating_chat_id == self.chat_id:
-            self.render_current_chat()
-        elif self.generating_chat_id == self.chat_id:
-            has_partial_thinking = bool(self.thinking_edit.toPlainText())
-            self.thinking_toggle.setText(
-                "Pensamento parcial (geração interrompida)"
-                if has_partial_thinking
-                else "Pensamento não disponível"
-            )
-            self.thinking_toggle.setEnabled(has_partial_thinking)
-        self.status_label.setText("Falha ao gerar resposta.")
-        QMessageBox.warning(self, "Erro", message)
+    def fail_response(self, message: str, answer: str, thinking: str):
+        saved_partial = self.save_interrupted_response(answer, thinking)
         self.cleanup_worker()
+        if saved_partial:
+            self.status_label.setText(
+                "A geração falhou. O trecho recebido foi salvo e pode ser retomado."
+            )
+            self.status_label.setToolTip(message)
+        else:
+            self.status_label.setText("Falha ao gerar resposta.")
+            QMessageBox.warning(self, "Erro", message)
 
     def cleanup_worker(self):
         if self.worker_thread is not None:
@@ -2051,6 +2144,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self.stop_speech()
         self.cleanup_worker()
+        self.clear_pending_images()
         self.database.close()
         event.accept()
 

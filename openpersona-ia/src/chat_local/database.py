@@ -501,7 +501,10 @@ class Database:
         self.connection.commit()
         return cursor.rowcount > 0
 
-    def import_chats(self, chats: list[dict]) -> int:
+    def import_chats(
+        self, chats: list[dict], *, templates: list[dict] | None = None,
+        preferences: dict | None = None,
+    ) -> int:
         with self.connection:
             for chat in chats:
                 cursor = self.connection.execute(
@@ -549,6 +552,24 @@ class Database:
                         )
                         for message in chat["messages"]
                     ],
+                )
+            if templates:
+                self.connection.executemany(
+                    "INSERT INTO persona_templates (name, settings) VALUES (?, ?)",
+                    [(entry["name"], json.dumps(entry["settings"], ensure_ascii=False)) for entry in templates],
+                )
+            if preferences is not None:
+                settings = dict(preferences["appearance"])
+                settings.update(
+                    {
+                        (key if key == "voice_id" else f"voice_{key}"): value
+                        for key, value in preferences["voice"].items()
+                    }
+                )
+                settings["simple_mode"] = "1" if preferences["simple_mode"] else "0"
+                self.connection.executemany(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                    settings.items(),
                 )
         return len(chats)
 

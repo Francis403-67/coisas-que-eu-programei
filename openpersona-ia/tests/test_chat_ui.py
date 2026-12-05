@@ -1,12 +1,14 @@
 import base64
 import os
 import time
+import json
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QUrl
-from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QApplication, QBoxLayout, QDialogButtonBox
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPointF, Qt, QUrl
+from PySide6.QtGui import QColor, QDropEvent, QImage, QPixmap
+from PySide6.QtWidgets import QApplication, QBoxLayout, QDialogButtonBox, QToolButton
 
 import chat_local.app as app_module
 from chat_local.database import Database
@@ -497,6 +499,117 @@ def test_continue_interrupted_response_appends_to_saved_message(tmp_path, monkey
         assert requests[0][-1]["role"] == "user"
         assert "Não repita" in requests[0][-1]["content"]
         assert not window.continue_button.isEnabled()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_disconnect_saves_partial_answer_and_allows_continue_in_simple_mode(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    requests = []
+
+    class UnstableOllama:
+        def list_models(self):
+            return ["modelo"]
+
+        def stream_chat_events(self, model, messages, temperature, cancel_event=None, think=None):
+            requests.append(messages)
+            if len(requests) == 1:
+                yield "thinking", "Analisando"
+                yield "content", "Primeira parte."
+                raise app_module.OllamaError("Conexão perdida")
+            yield "content", " Segunda parte."
+
+    monkeypatch.setattr(app_module, "Database", lambda _: Database(tmp_path / "disconnect.sqlite3"))
+    monkeypatch.setattr(app_module, "OllamaClient", UnstableOllama)
+    window = app_module.MainWindow()
+    try:
+        window.create_chat()
+        window.set_simple_mode(True)
+        window.input_edit.setPlainText("Conte uma história")
+        window.send_message()
+        wait_for_response(app, window)
+
+        partial = window.database.list_messages(window.chat_id)[-1]
+        assert partial["content"] == "Primeira parte."
+        assert partial["thinking"] == "Analisando"
+        assert partial["interrupted"] == 1
+        assert window.continue_button.isEnabled() and not window.continue_button.isHidden()
+        url = f"chat-action://{window.message_action_token}/continue/{partial['id']}"
+        assert url in window.messages_edit.toHtml()
+        window.handle_message_action(QUrl(url))
+        wait_for_response(app, window)
+
+        messages = window.database.list_messages(window.chat_id)
+        assert [message["role"] for message in messages] == ["user", "assistant"]
+        assert messages[-1]["id"] == partial["id"]
+        assert messages[-1]["content"] == "Primeira parte. Segunda parte."
+        assert not messages[-1]["interrupted"]
+        assert requests[1][-2]["content"] == partial["content"]
+        assert window.continue_button.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_paste_drop_remove_and_send_image_attachments(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    model_messages = []
+
+    class FakeOllama:
+        def list_models(self):
+            return ["modelo"]
+
+        def stream_chat_events(self, model, messages, temperature, cancel_event=None, think=None):
+            model_messages.extend(messages)
+            yield "content", "Imagem recebida."
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    window = app_module.MainWindow()
+    try:
+        window.create_chat()
+        image = QImage(12, 12, QImage.Format.Format_RGB32)
+        image.fill(QColor("blue"))
+        app.clipboard().setImage(image)
+        window.input_edit.paste()
+        pasted = Path(window.pending_images[0])
+        assert pasted.is_file()
+        assert not window.attachment_preview.isHidden()
+
+        original = tmp_path / "foto.png"
+        assert image.save(str(original))
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(original))])
+        drop = QDropEvent(
+            QPointF(1, 1), Qt.DropAction.CopyAction | Qt.DropAction.MoveAction,
+            mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        )
+        window.input_edit.dropEvent(drop)
+        assert drop.isAccepted() and drop.dropAction() == Qt.DropAction.CopyAction
+        copied = Path(window.pending_images[1])
+        assert copied.is_file()
+        assert window.attachment_preview.items.count() == 2
+
+        thumbnail = window.attachment_preview.items.itemAt(0).widget()
+        thumbnail.findChild(QToolButton).click()
+        assert not pasted.exists()
+        assert copied.is_file() and original.is_file()
+
+        window.send_message()
+        wait_for_response(app, window)
+        stored = window.database.list_messages(window.chat_id)[0]
+        assert json.loads(stored["image_paths"]) == [str(copied)]
+        assert model_messages[-1]["images"] == [base64.b64encode(copied.read_bytes()).decode("ascii")]
+        assert window.attachment_preview.isHidden()
+
+        window.input_edit.paste()
+        discarded = Path(window.pending_images[0])
+        window.clear_pending_images()
+        assert not discarded.exists()
+        assert copied.is_file()
     finally:
         window.close()
         window.deleteLater()
