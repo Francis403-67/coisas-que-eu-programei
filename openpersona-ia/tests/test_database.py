@@ -99,6 +99,7 @@ def test_add_icon_column_to_existing_database(tmp_path):
     database = Database(path)
     assert database.get_chat(1)["icon_path"] == ""
     assert database.get_chat(1)["fast_mode"] == 0
+    assert database.get_chat(1)["block_repetitive_thinking"] == 1
     assert database.list_messages(1)[0]["image_paths"] == "[]"
     assert database.list_messages(1)[0]["thinking"] == ""
     assert database.list_messages(1)[0]["interrupted"] == 0
@@ -126,18 +127,98 @@ def test_appearance_settings_defaults_and_persistence(tmp_path):
         "accent_color": "#4f46e5",
         "font_size": "14",
         "background_image": "",
+        "font_family": "",
+        "density": "comfortable",
+        "sidebar_position": "left",
+        "background_mode": "stretch",
+        "background_opacity": "100",
     }
 
-    database.save_appearance_settings("dark", "#22aa77", 20, "/tmp/wallpaper.png")
+    database.save_appearance_settings(
+        "forest", "#22aa77", 20, "/tmp/wallpaper.png",
+        font_family="Monospace", density="compact", sidebar_position="right",
+        background_mode="cover", background_opacity=40,
+    )
     database.close()
 
     reopened = Database(database_path)
     assert reopened.get_appearance_settings() == {
-        "theme": "dark",
+        "theme": "forest",
         "accent_color": "#22aa77",
         "font_size": "20",
         "background_image": "/tmp/wallpaper.png",
+        "font_family": "Monospace",
+        "density": "compact",
+        "sidebar_position": "right",
+        "background_mode": "cover",
+        "background_opacity": "40",
     }
     with pytest.raises(ValueError):
         reopened.save_appearance_settings("dark", "#22aa77", 25, "")
+    with pytest.raises(ValueError):
+        reopened.save_appearance_settings("dark", "#22aa77", 20, "", sidebar_position="center")
     reopened.close()
+
+
+def test_simple_mode_defaults_and_persists(tmp_path):
+    path = tmp_path / "simple-mode.sqlite3"
+    database = Database(path)
+    assert not database.get_simple_mode()
+
+    database.save_simple_mode(True)
+    database.close()
+
+    reopened = Database(path)
+    assert reopened.get_simple_mode()
+    reopened.save_simple_mode(False)
+    assert not reopened.get_simple_mode()
+    reopened.close()
+
+
+def test_voice_settings_defaults_persistence_and_validation(tmp_path):
+    database_path = tmp_path / "voice-settings.sqlite3"
+    database = Database(database_path)
+
+    assert database.get_voice_settings() == {
+        "language": "pt_BR",
+        "voice_id": "",
+        "rate": "0.0",
+        "pitch": "0.0",
+        "volume": "1.0",
+        "auto_read": "0",
+    }
+
+    database.save_voice_settings(
+        "en_US",
+        "en_US::English",
+        0.4,
+        -0.2,
+        0.35,
+        auto_read=True,
+    )
+    database.close()
+
+    reopened = Database(database_path)
+    assert reopened.get_voice_settings() == {
+        "language": "en_US",
+        "voice_id": "en_US::English",
+        "rate": "0.4",
+        "pitch": "-0.2",
+        "volume": "0.35",
+        "auto_read": "1",
+    }
+    with pytest.raises(ValueError):
+        reopened.save_voice_settings("en_US", "", 1.1, 0, 1)
+    reopened.close()
+
+
+def test_favorite_chats_are_persisted_and_sorted_first(tmp_path):
+    database = Database(tmp_path / "favorites.sqlite3")
+    first_id = database.create_chat("Primeiro", "model")
+    second_id = database.create_chat("Segundo", "model")
+
+    database.set_chat_favorite(first_id, True)
+
+    assert [chat["id"] for chat in database.list_chats()] == [first_id, second_id]
+    assert database.get_chat(first_id)["is_favorite"] == 1
+    database.close()

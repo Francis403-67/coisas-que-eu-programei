@@ -4,9 +4,9 @@ import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication, QEvent, QUrl
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import QApplication, QBoxLayout, QDialogButtonBox
 
 import chat_local.app as app_module
 from chat_local.database import Database
@@ -101,16 +101,405 @@ def test_image_chat_copy_regenerate_and_search(tmp_path, monkeypatch):
         window.chat_search.setText("pesquisável")
         assert window.chat_list.count() == 1
         assert window.chat_list.item(0).text() == "Outro assunto"
+        assert not warnings
 
         window.database.add_message(window.chat_id, "user", "imagem repetitiva")
         window.generating_chat_id = window.chat_id
         window.finish_response("", "pensamento parcial")
-        assert "qwen3-vl:4b" in warnings[-1]
+        assert "Resposta direta" in warnings[-1]
         assert "Regenerar resposta" in warnings[-1]
     finally:
         window.close()
         window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+
+
+def test_create_desktop_shortcut_opens_the_selected_chat(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+
+    class FakeOllama:
+        def list_models(self):
+            return ["qwen3.5:2b"]
+
+    monkeypatch.setattr(
+        app_module,
+        "Database",
+        lambda path: Database(tmp_path / "shortcut-chat.sqlite3"),
+    )
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    monkeypatch.setattr(
+        app_module,
+        "get_desktop_directory",
+        lambda: tmp_path / "Desktop",
+    )
+    monkeypatch.setattr(
+        app_module.QMessageBox,
+        "information",
+        lambda *args: None,
+    )
+
+    window = app_module.MainWindow()
+    try:
+        window.create_chat("Conversa curta")
+        chat_id = window.chat_id
+        window.create_desktop_shortcut()
+
+        shortcut = tmp_path / "Desktop" / "Conversa curta.desktop"
+        assert shortcut.is_file()
+        assert shortcut.stat().st_mode & 0o111
+
+        content = shortcut.read_text(encoding="utf-8")
+        assert f"--chat-id {chat_id}" in content
+        assert "Type=Application" in content
+
+        opened = app_module.MainWindow(initial_chat_id=chat_id)
+        assert opened.chat_id == chat_id
+        opened.close()
+        opened.deleteLater()
+        app.processEvents()
+    finally:
+        window.close()
+        window.deleteLater()
+
+
+def test_speak_last_response_uses_portuguese_and_can_be_stopped(
+    tmp_path,
+    monkeypatch,
+):
+    app = QApplication.instance() or QApplication([])
+    calls = []
+
+    class FakeSignal:
+        def connect(self, callback):
+            self.callback = callback
+
+    class FakeVoice:
+        def __init__(self, locale):
+            self._locale = locale
+
+        def name(self):
+            return "Portuguese (Brazil)"
+
+        def locale(self):
+            return self._locale
+
+    class FakeSpeech:
+        State = app_module.QTextToSpeech.State
+        stateChanged = FakeSignal()
+
+        @staticmethod
+        def availableEngines():
+            return ["speechd"]
+
+        def __init__(self, engine, parent):
+            calls.append(("engine", engine))
+            self._locale = app_module.QLocale("pt_BR")
+            self._voice = FakeVoice(self._locale)
+
+        def availableLocales(self):
+            return [app_module.QLocale("pt_BR"), app_module.QLocale("en_US")]
+
+        def availableVoices(self):
+            return [FakeVoice(self._locale)]
+
+        def setLocale(self, locale):
+            calls.append(("locale", locale.name()))
+            self._locale = locale
+
+        def voice(self):
+            return self._voice
+
+        def setVoice(self, voice):
+            calls.append(("voice", voice.name()))
+            self._voice = voice
+
+        def setRate(self, rate):
+            calls.append(("rate", rate))
+
+        def setPitch(self, pitch):
+            calls.append(("pitch", pitch))
+
+        def setVolume(self, volume):
+            calls.append(("volume", volume))
+
+        def stop(self):
+            calls.append(("stop",))
+
+        def say(self, text):
+            calls.append(("say", text))
+
+        def errorReason(self):
+            return "erro simulado"
+
+    monkeypatch.setattr(
+        app_module,
+        "Database",
+        lambda path: Database(tmp_path / "voice-chat.sqlite3"),
+    )
+    monkeypatch.setattr(app_module, "QTextToSpeech", FakeSpeech)
+    monkeypatch.setattr(
+        app_module,
+        "OllamaClient",
+        type("FakeOllama", (), {"list_models": lambda self: ["qwen3.5:2b"]}),
+    )
+
+    window = app_module.MainWindow()
+    try:
+        window.create_chat()
+        window.database.add_message(window.chat_id, "assistant", "Olá, tudo bem?")
+        window.speak_last_response()
+
+        assert ("engine", "speechd") in calls
+        assert ("locale", "pt_BR") in calls
+        assert ("voice", "Portuguese (Brazil)") in calls
+        assert calls[-1] == ("say", "Olá, tudo bem?")
+
+        window.on_speech_state_changed(FakeSpeech.State.Speaking)
+        assert window.stop_speech_button.isEnabled()
+        window.stop_speech()
+        assert calls[-1] == ("stop",)
+    finally:
+        window.close()
+        window.deleteLater()
+
+
+def test_voice_settings_dialog_saves_language_voice_and_audio_controls(
+    tmp_path,
+    monkeypatch,
+):
+    app = QApplication.instance() or QApplication([])
+    calls = []
+
+    class FakeSignal:
+        def connect(self, callback):
+            self.callback = callback
+
+    class FakeVoice:
+        def __init__(self, locale):
+            self._locale = locale
+
+        def name(self):
+            return (
+                "Portuguese (Brazil)"
+                if self._locale.name() == "pt_BR"
+                else "English (US)"
+            )
+
+        def locale(self):
+            return self._locale
+
+    class FakeSpeech:
+        State = app_module.QTextToSpeech.State
+        stateChanged = FakeSignal()
+
+        @staticmethod
+        def availableEngines():
+            return ["speechd"]
+
+        def __init__(self, engine, parent):
+            self._locale = app_module.QLocale("pt_BR")
+            self._voice = FakeVoice(self._locale)
+
+        def availableLocales(self):
+            return [app_module.QLocale("pt_BR"), app_module.QLocale("en_US")]
+
+        def availableVoices(self):
+            return [FakeVoice(self._locale)]
+
+        def setLocale(self, locale):
+            self._locale = locale
+            self._voice = FakeVoice(locale)
+
+        def voice(self):
+            return self._voice
+
+        def setVoice(self, voice):
+            self._voice = voice
+            calls.append(("voice", voice.name()))
+
+        def setRate(self, rate):
+            calls.append(("rate", rate))
+
+        def setPitch(self, pitch):
+            calls.append(("pitch", pitch))
+
+        def setVolume(self, volume):
+            calls.append(("volume", volume))
+
+        def stop(self):
+            return None
+
+        def say(self, text):
+            calls.append(("say", text))
+
+        def errorReason(self):
+            return "erro simulado"
+
+    monkeypatch.setattr(
+        app_module,
+        "Database",
+        lambda path: Database(tmp_path / "voice-config-chat.sqlite3"),
+    )
+    monkeypatch.setattr(app_module, "QTextToSpeech", FakeSpeech)
+    monkeypatch.setattr(
+        app_module,
+        "OllamaClient",
+        type("FakeOllama", (), {"list_models": lambda self: ["qwen3.5:2b"]}),
+    )
+
+    def accept_voice_dialog(dialog):
+        language_combo, voice_combo = dialog.findChildren(app_module.QComboBox)
+        language_combo.setCurrentIndex(language_combo.findData("en_US"))
+        voice_combo.setCurrentIndex(0)
+        rate, pitch = dialog.findChildren(app_module.QDoubleSpinBox)
+        rate.setValue(0.4)
+        pitch.setValue(-0.2)
+        volume = dialog.findChild(app_module.QSpinBox)
+        volume.setValue(35)
+        dialog.findChild(app_module.QPushButton, "previewVoiceButton").click()
+        dialog.findChild(app_module.QCheckBox).setChecked(True)
+        return app_module.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(app_module.QDialog, "exec", accept_voice_dialog)
+
+    window = app_module.MainWindow()
+    try:
+        window.create_chat("Conversa com voz")
+        window.open_voice_settings()
+
+        assert window.database.get_voice_settings() == {
+            "language": "en_US",
+            "voice_id": "en_US::English (US)",
+            "rate": "0.4",
+            "pitch": "-0.2",
+            "volume": "0.35",
+            "auto_read": "1",
+        }
+        assert ("say", "Olá! Esta é uma prévia da voz selecionada.") in calls
+        assert ("rate", 0.4) in calls
+        assert ("pitch", -0.2) in calls
+        assert ("volume", 0.35) in calls
+
+        def accept_persona_voice_dialog(dialog):
+            use_default = dialog.findChild(app_module.QCheckBox)
+            use_default.setChecked(False)
+            language_combo, voice_combo = dialog.findChildren(app_module.QComboBox)
+            language_combo.setCurrentIndex(language_combo.findData("en_US"))
+            voice_combo.setCurrentIndex(0)
+            return app_module.QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(app_module.QDialog, "exec", accept_persona_voice_dialog)
+        window.open_persona_voice_settings()
+        chat = window.database.get_chat(window.chat_id)
+        assert chat["voice_language"] == "en_US"
+        assert chat["voice_id"] == "en_US::English (US)"
+
+        window.generating_chat_id = window.chat_id
+        window.finish_response("Resposta automática", "")
+        assert ("say", "Resposta automática") in calls
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_favorites_stay_at_top_and_message_search_navigates(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+
+    class FakeOllama:
+        def list_models(self):
+            return ["qwen3.5:2b"]
+
+    monkeypatch.setattr(
+        app_module,
+        "Database",
+        lambda path: Database(tmp_path / "favorite-search.sqlite3"),
+    )
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+
+    window = app_module.MainWindow()
+    try:
+        window.create_chat("Conversa recente")
+        recent_id = window.chat_id
+        older_id = window.database.create_chat("Conversa antiga", "qwen3.5:2b")
+        window.open_chat(window.chat_list.item(0))
+        window.favorite_chat_button.click()
+
+        assert window.database.get_chat(recent_id)["is_favorite"] == 1
+        assert window.chat_list.item(0).data(256) == recent_id
+
+        window.messages_edit.setPlainText(
+            "primeira ocorrência\noutra linha\nprimeira ocorrência"
+        )
+        window.message_search_edit.setText("primeira")
+        window.find_next_message_match()
+        assert window.messages_edit.textCursor().selectedText() == "primeira"
+        window.find_next_message_match()
+        assert window.messages_edit.textCursor().selectedText() == "primeira"
+        window.find_previous_message_match()
+        assert window.messages_edit.textCursor().selectedText() == "primeira"
+        assert older_id != recent_id
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_continue_interrupted_response_appends_to_saved_message(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    requests = []
+
+    class ContinuingOllama:
+        def list_models(self):
+            return ["qwen3.5:2b"]
+
+        def stream_chat_events(
+            self, model, messages, temperature, cancel_event=None, think=None
+        ):
+            requests.append(messages)
+            yield "content", "Parte final."
+
+        def cancel_current_request(self):
+            return None
+
+    monkeypatch.setattr(
+        app_module,
+        "Database",
+        lambda path: Database(tmp_path / "continue-chat.sqlite3"),
+    )
+    monkeypatch.setattr(app_module, "OllamaClient", ContinuingOllama)
+
+    window = app_module.MainWindow()
+    try:
+        window.create_chat("Conversa interrompida")
+        chat_id = window.chat_id
+        window.database.add_message(chat_id, "user", "Explique o assunto.")
+        message_id = window.database.add_message(
+            chat_id,
+            "assistant",
+            "Parte inicial",
+            thinking="Primeiro pensamento",
+            interrupted=True,
+        )
+        window.open_chat(window.chat_list.currentItem())
+        assert window.continue_button.isEnabled()
+        window.continue_response()
+        wait_for_response(app, window)
+
+        messages = window.database.list_messages(chat_id)
+        assert [message["role"] for message in messages] == ["user", "assistant"]
+        assert messages[-1]["id"] == message_id
+        assert messages[-1]["content"] == "Parte inicial\nParte final."
+        assert messages[-1]["thinking"] == "Primeiro pensamento"
+        assert messages[-1]["interrupted"] == 0
+        assert requests[0][-2]["role"] == "assistant"
+        assert requests[0][-1]["role"] == "user"
+        assert "Não repita" in requests[0][-1]["content"]
+        assert not window.continue_button.isEnabled()
+    finally:
+        window.close()
+        window.deleteLater()
         app.processEvents()
 
 
@@ -121,6 +510,102 @@ def wait_for_response(app, window):
         time.sleep(0.01)
     app.processEvents()
     assert window.worker_thread is None
+
+
+def test_regeneration_preserves_history_until_a_complete_markdown_reply(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    warnings = []
+    requests = []
+
+    class FakeOllama:
+        def list_models(self):
+            return ["modelo-teste"]
+
+        def stream_chat_events(self, model, messages, temperature, cancel_event, think):
+            requests.append(messages)
+            if len(requests) == 1:
+                yield "content", "Incompleta"
+                raise app_module.OllamaError("Conexão perdida")
+            yield "content", "**Nova resposta**\n\n```python\nprint('oi')\n```"
+
+    monkeypatch.setattr(app_module, "Database", lambda _: Database(tmp_path / "chat.sqlite3"))
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    monkeypatch.setattr(app_module.QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+
+    window = app_module.MainWindow()
+    try:
+        window.create_chat()
+        chat_id = window.chat_id
+        window.database.add_message(chat_id, "user", "Pergunta")
+        answer_id = window.database.add_message(chat_id, "assistant", "Resposta anterior")
+        window.render_current_chat()
+        window.regenerate_response()
+        wait_for_response(app, window)
+        assert warnings == ["Conexão perdida"]
+        assert window.database.list_messages(chat_id)[-1]["content"] == "Resposta anterior"
+        assert "Incompleta" not in window.messages_edit.toPlainText()
+
+        window.regenerate_response()
+        wait_for_response(app, window)
+        assert [message["role"] for message in requests[-1]] == ["system", "user"]
+        assert window.database.list_messages(chat_id)[-1]["id"] == answer_id
+        assert "font-weight:700;\">Nova resposta" in window.messages_edit.toHtml()
+        assert "<pre" in window.messages_edit.toHtml()
+        assert "Copiar código" in window.messages_edit.toPlainText()
+        window.handle_message_action(QUrl(f"chat-action://{window.message_action_token}/code/{answer_id}"))
+        assert app.clipboard().text() == "print('oi')"
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_persona_library_creates_an_independent_chat(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    database_path = tmp_path / "personas.sqlite3"
+
+    class FakeOllama:
+        def list_models(self):
+            return ["outro-modelo", "modelo-da-persona"]
+
+    def save_and_use(dialog):
+        dialog.save_current()
+        assert dialog.start.isEnabled()
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(app_module, "Database", lambda _: Database(database_path))
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    monkeypatch.setattr(app_module.PersonaLibrary, "exec", save_and_use)
+    monkeypatch.setattr(app_module.QInputDialog, "getText", lambda *args, **kwargs: ("Mentora", True))
+    window = app_module.MainWindow()
+    try:
+        window.create_chat("Original", fast_mode=True)
+        original_id = window.chat_id
+        window.model_combo.setCurrentText("modelo-da-persona")
+        window.system_edit.setPlainText("Explique com exemplos.")
+        window.temperature_edit.setValue(0.4)
+        window.open_persona_library()
+
+        assert window.chat_id != original_id
+        chat = window.database.get_chat(window.chat_id)
+        assert chat["title"] == "Mentora"
+        assert chat["model"] == "modelo-da-persona"
+        assert chat["system_prompt"] == "Explique com exemplos."
+        assert chat["temperature"] == 0.4
+        assert chat["fast_mode"] == 1
+        assert window.database.list_messages(window.chat_id) == []
+        assert window.database.get_chat(original_id)["title"] == "Original"
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+    reopened = Database(database_path)
+    try:
+        assert reopened.list_persona_templates()[0]["name"] == "Mentora"
+    finally:
+        reopened.close()
 
 
 def test_abort_generation_saves_partial_thinking(tmp_path, monkeypatch):
@@ -197,7 +682,8 @@ def test_fast_conversation_persona_disables_extended_thinking(tmp_path, monkeypa
         ):
             think_options.append(think)
             if think is not False:
-                yield "thinking", "Pensamento estendido."
+                yield "thinking", "Precisa ser isso isso. " * 5
+                return
             yield "content", "Oi! Como você está?"
 
         def cancel_current_request(self):
@@ -217,6 +703,7 @@ def test_fast_conversation_persona_disables_extended_thinking(tmp_path, monkeypa
             fast_mode=True,
         )
         assert window.database.get_chat(window.chat_id)["fast_mode"] == 1
+        assert window.fast_mode_checkbox.isChecked()
         window.input_edit.setPlainText("Oi")
         window.send_message()
         wait_for_response(app, window)
@@ -225,8 +712,157 @@ def test_fast_conversation_persona_disables_extended_thinking(tmp_path, monkeypa
         assert window.database.list_messages(window.chat_id)[-1]["content"] == (
             "Oi! Como você está?"
         )
+
+        window.fast_mode_checkbox.setChecked(False)
+        assert window.database.get_chat(window.chat_id)["fast_mode"] == 0
+        window.input_edit.setPlainText("Tudo bem?")
+        window.send_message()
+        wait_for_response(app, window)
+
+        assert think_options == [False, None, False]
+        messages = window.database.list_messages(window.chat_id)
+        assert [message["role"] for message in messages] == ["user", "assistant", "user", "assistant"]
+        assert messages[-1]["content"] == "Oi! Como você está?"
+        assert messages[-1]["thinking"] == ""
+        assert not messages[-1]["interrupted"]
     finally:
         window.close()
         window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+
+
+def test_simple_mode_keeps_chat_controls_and_hides_advanced_tools(
+    tmp_path,
+    monkeypatch,
+):
+    app = QApplication.instance() or QApplication([])
+
+    class FakeOllama:
+        def list_models(self):
+            return ["qwen3.5:2b"]
+
+    monkeypatch.setattr(
+        app_module,
+        "Database",
+        lambda path: Database(tmp_path / "simple-mode.sqlite3"),
+    )
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    window = app_module.MainWindow()
+    try:
+        assert not window.simple_mode
+        assert not window.persona_panel.isHidden()
+        window.chat_search.setText("stale filter")
+        window.simple_mode_button.click()
+
+        assert window.simple_mode
+        assert window.database.get_simple_mode()
+        assert window.persona_panel.isHidden()
+        assert window.message_search_panel.isHidden()
+        assert not window.thinking_panel.isHidden()
+        assert not window.thinking_toggle.isHidden()
+        assert window.thinking_edit.isHidden()
+        assert window.chat_search.isHidden()
+        assert window.favorite_chat_button.isHidden()
+        assert window.stop_speech_button.isHidden()
+        assert window.chat_search.text() == ""
+        assert not window.new_chat_button.isHidden()
+        assert not window.chat_list.isHidden()
+        assert not window.model_combo.isHidden()
+        assert not window.messages_edit.isHidden()
+        assert not window.input_edit.isHidden()
+        assert not window.send_button.isHidden()
+
+        window.simple_mode_button.click()
+        assert not window.simple_mode
+        assert not window.database.get_simple_mode()
+        assert not window.persona_panel.isHidden()
+        assert not window.message_search_panel.isHidden()
+        assert not window.thinking_panel.isHidden()
+        assert not window.stop_speech_button.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+
+
+def test_appearance_previews_and_cancels_or_saves_settings(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+
+    class FakeOllama:
+        def list_models(self):
+            return ["modelo"]
+
+    monkeypatch.setattr(app_module, "Database", lambda _: Database(tmp_path / "appearance.sqlite3"))
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    window = app_module.MainWindow()
+
+    wallpaper = tmp_path / "wallpaper.png"
+    pixmap = QPixmap(20, 10)
+    pixmap.fill(QColor("red"))
+    assert pixmap.save(str(wallpaper))
+    initial = window.database.get_appearance_settings()
+
+    def preview(dialog):
+        dialog.theme.setCurrentIndex(dialog.theme.findData("forest"))
+        dialog.set_accent(QColor("#ffffbb"))
+        dialog.font_family.setCurrentIndex(1)
+        dialog.font_size.setValue(21)
+        dialog.sidebar_position.setCurrentIndex(dialog.sidebar_position.findData("right"))
+        dialog.density.setCurrentIndex(dialog.density.findData("compact"))
+        dialog.background_path.setText(str(wallpaper))
+        dialog.background_mode.setCurrentIndex(dialog.background_mode.findData("cover"))
+        dialog.background_opacity.setValue(35)
+        assert "#172620" in window.styleSheet()
+        assert "color: #000000" in window.styleSheet()
+        assert window.messages_edit.font().family() == dialog.font_family.currentData()
+        assert window.messages_edit.font().pointSize() == 21
+        assert window.columns.direction() == QBoxLayout.Direction.RightToLeft
+        assert window.input_edit.height() == 72
+        assert not window.root_widget.background.isNull()
+        assert window.root_widget.background_mode == "cover"
+        assert window.root_widget.background_opacity == 0.35
+        assert window.database.get_appearance_settings() == initial
+
+    def cancel(dialog):
+        preview(dialog)
+        dialog.reject()
+        return dialog.result()
+
+    def save(dialog):
+        preview(dialog)
+        dialog.accept()
+        return dialog.result()
+
+    def reset(dialog):
+        buttons = dialog.findChild(QDialogButtonBox)
+        reset_button = next(button for button in buttons.buttons() if button.text() == "Restaurar padrões")
+        reset_button.click()
+        assert dialog.values() == initial
+        assert window.messages_edit.font().pointSize() == 14
+        assert window.root_widget.background.isNull()
+        dialog.accept()
+        return dialog.result()
+
+    try:
+        monkeypatch.setattr(app_module.AppearanceDialog, "exec", cancel)
+        window.open_appearance_settings()
+        assert window.database.get_appearance_settings() == initial
+        assert window.columns.direction() == QBoxLayout.Direction.LeftToRight
+        assert window.root_widget.background.isNull()
+
+        monkeypatch.setattr(app_module.AppearanceDialog, "exec", save)
+        window.open_appearance_settings()
+        assert window.database.get_appearance_settings()["theme"] == "forest"
+        assert window.database.get_appearance_settings()["accent_color"] == "#ffffbb"
+        assert window.database.get_appearance_settings()["background_opacity"] == "35"
+        assert window.columns.direction() == QBoxLayout.Direction.RightToLeft
+
+        monkeypatch.setattr(app_module.AppearanceDialog, "exec", reset)
+        window.open_appearance_settings()
+        assert window.database.get_appearance_settings() == initial
+    finally:
+        window.close()
+        window.deleteLater()
         app.processEvents()

@@ -40,15 +40,22 @@ escolha o modelo no seletor.
 
 ## Funcionalidades
 
-- Personas prontas: conversa rápida, programação, ensino e escrita.
-- Histórico local em SQLite; instruções e preferências ficam no computador.
-- Anexos de imagem com modelos que suportam visão.
-- Pensamento do modelo, botão para parar a geração e proteção contra repetição.
-- Exportação para Markdown ou texto e cópia de respostas.
-- Temas claro/escuro/sistema, cor de destaque, tamanho do texto e fundo personalizáveis.
+- Personas prontas e uma biblioteca para salvar, duplicar e reutilizar as configurações de uma persona em novos chats.
+- Histórico local em SQLite, favoritos, busca por conversas e busca dentro de cada conversa.
+- Respostas em Markdown com ações para copiar, ouvir e copiar código. A regeneração preserva a resposta anterior até a nova terminar com sucesso.
+- Anexos de imagem com modelos que suportam visão, exportação para Markdown ou texto e backup JSON das conversas.
+- Leitura de respostas com vozes instaladas, voz por persona e opção de leitura automática.
+- Modo simples para manter à vista o histórico, a seleção de modelo e a área de conversa.
 
-**Conversa rápida** desativa o pensamento estendido quando o modelo selecionado
-suporta essa opção. Os demais chats mantêm o comportamento padrão do modelo.
+### Geração
+
+Use **Parar geração** para interromper uma resposta e **Continuar resposta interrompida** para retomá-la. Com **Recuperar travamentos**, o app tenta uma vez em modo direto quando o pensamento repete, excede o limite ou termina sem resposta. **Resposta direta** pede ao Ollama que use esse modo desde o início, de acordo com o suporte do modelo.
+
+### Aparência
+
+Em **Aparência**, escolha entre Sistema, Claro, Escuro, Meia-noite, Sépia e Floresta. Ajuste a cor de destaque, a fonte, o tamanho do texto, o espaçamento e o lado da barra de chats. A imagem de fundo tem opacidade ajustável e três modos de encaixe.
+
+As mudanças aparecem na hora. Use **Salvar**, **Cancelar** ou **Restaurar padrões**.
 
 ## Testes
 

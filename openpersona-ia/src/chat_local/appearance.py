@@ -1,0 +1,305 @@
+from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from chat_local.database import DEFAULT_APPEARANCE_SETTINGS
+
+
+THEMES = {
+    "system": ("Seguir o sistema", None),
+    "light": ("Claro", ("#f4f6f9", "#ffffff", "#20242b", "#cbd2dc")),
+    "dark": ("Escuro", ("#1f2329", "#292f38", "#f3f4f6", "#454d59")),
+    "midnight": ("Meia-noite", ("#111827", "#1b263d", "#e5eefc", "#394966")),
+    "sepia": ("Sépia", ("#ede1ca", "#faf2e3", "#3d2c20", "#caba9c")),
+    "forest": ("Floresta", ("#172620", "#22382f", "#e4f3e9", "#416151")),
+}
+
+# Espaçamento, margem externa, altura do editor, tamanho do ícone e
+# preenchimento vertical dos controles, em pixels.
+DENSITIES = {
+    "compact": ("Compacto", (4, 8, 72, 24, 3)),
+    "comfortable": ("Confortável", (6, 9, 90, 32, 6)),
+    "spacious": ("Espaçoso", (7, 11, 98, 36, 6)),
+}
+
+
+def accent_color(value: str) -> QColor:
+    color = QColor(value)
+    return color if color.isValid() else QColor(DEFAULT_APPEARANCE_SETTINGS["accent_color"])
+
+
+def accent_foreground(color: QColor) -> str:
+    def linear(channel):
+        if channel <= 0.04045:
+            return channel / 12.92
+        return ((channel + 0.055) / 1.055) ** 2.4
+
+    luminance = (
+        0.2126 * linear(color.redF())
+        + 0.7152 * linear(color.greenF())
+        + 0.0722 * linear(color.blueF())
+    )
+    return "#000000" if luminance > 0.179 else "#ffffff"
+
+
+def window_styles(settings: dict[str, str]) -> str:
+    accent = accent_color(settings["accent_color"])
+    highlight = accent.name()
+    highlight_text = accent_foreground(accent)
+    _, colors = THEMES[settings["theme"]]
+    _, (_, _, _, _, padding) = DENSITIES[settings["density"]]
+    theme_styles = ""
+    if colors is not None:
+        background, surface, text, border = colors
+        surface_color = QColor(surface)
+        text_color = QColor(text)
+        disabled_text = QColor.fromRgbF(
+            (surface_color.redF() + text_color.redF()) / 2,
+            (surface_color.greenF() + text_color.greenF()) / 2,
+            (surface_color.blueF() + text_color.blueF()) / 2,
+        ).name()
+        theme_styles = f"""
+            QMainWindow#chatWindow, QDialog, QMenu {{
+                background-color: {background};
+                color: {text};
+            }}
+            QLabel, QCheckBox {{ color: {text}; }}
+            QLineEdit, QTextEdit, QComboBox, QAbstractSpinBox, QListWidget,
+            QComboBox QAbstractItemView, QPushButton, QTabWidget::pane {{
+                background-color: {surface};
+                color: {text};
+                border: 1px solid {border};
+                border-radius: 5px;
+            }}
+            QTabBar::tab {{
+                background-color: {surface};
+                color: {text};
+                padding: 6px 10px;
+            }}
+            QTabBar::tab:selected {{
+                background-color: {highlight};
+                color: {highlight_text};
+            }}
+            QLineEdit, QTextEdit, QComboBox, QAbstractSpinBox, QListWidget {{
+                padding: {max(2, padding - 1)}px;
+            }}
+            QPushButton:disabled {{
+                color: {disabled_text};
+            }}
+        """
+    return theme_styles + f"""
+        QPushButton {{ padding: {padding}px 10px; }}
+        QWidget#chatSidebar QPushButton {{ padding: {min(padding, 5)}px 10px; }}
+        QPushButton#sendButton:enabled, QPushButton#newChatButton:enabled {{
+            background-color: {highlight};
+            color: {highlight_text};
+            border: 1px solid {highlight};
+            border-radius: 5px;
+        }}
+        QListWidget::item:selected, QMenu::item:selected {{
+            background-color: {highlight};
+            color: {highlight_text};
+        }}
+        QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {{
+            border: 1px solid {highlight};
+        }}
+    """
+
+
+class AppearanceRoot(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.background_color = None
+        self.background_path = ""
+        self.background = QPixmap()
+        self.background_mode = "stretch"
+        self.background_opacity = 1.0
+
+    def set_appearance(self, settings: dict[str, str]):
+        _, colors = THEMES[settings["theme"]]
+        self.background_color = QColor(colors[0]) if colors is not None else None
+        if self.background_path != settings["background_image"]:
+            self.background_path = settings["background_image"]
+            self.background = QPixmap(self.background_path)
+        self.background_mode = settings["background_mode"]
+        self.background_opacity = int(settings["background_opacity"]) / 100
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        color = self.background_color
+        if color is None:
+            color = self.palette().window()
+        painter.fillRect(event.rect(), color)
+        if self.background.isNull() or self.background_opacity == 0:
+            return
+        target = self.rect()
+        if self.background_mode != "stretch":
+            mode = (
+                Qt.AspectRatioMode.KeepAspectRatio
+                if self.background_mode == "contain"
+                else Qt.AspectRatioMode.KeepAspectRatioByExpanding
+            )
+            target = QRect(QPoint(), self.background.size().scaled(target.size(), mode))
+            target.moveCenter(self.rect().center())
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setOpacity(self.background_opacity)
+        painter.drawPixmap(target, self.background, self.background.rect())
+
+
+class AppearanceDialog(QDialog):
+    preview_changed = Signal(dict)
+
+    def __init__(self, parent, settings: dict[str, str]):
+        super().__init__(parent)
+        self.setWindowTitle("Personalizar aparência")
+        self.resize(510, 310)
+        self._loading_settings = False
+        layout = QVBoxLayout(self)
+        tabs = QTabWidget()
+        layout.addWidget(tabs)
+
+        style_tab = QWidget()
+        style = QFormLayout(style_tab)
+        self.theme = self.choice(style, "Tema", [(key, label) for key, (label, _) in THEMES.items()])
+        self.accent = QPushButton()
+        self.accent.clicked.connect(self.pick_accent)
+        style.addRow("Cor de destaque", self.accent)
+        self.font_family = self.choice(
+            style, "Fonte das conversas",
+            [("", "Padrão do sistema")] + [(name, name) for name in QFontDatabase.families()],
+        )
+        self.font_size = self.number(style, "Tamanho do texto", 10, 24, " pt")
+        self.density = self.choice(
+            style, "Espaçamento", [(key, label) for key, (label, _) in DENSITIES.items()],
+        )
+        self.sidebar_position = self.choice(
+            style, "Barra lateral", [("left", "Esquerda"), ("right", "Direita")],
+        )
+        tabs.addTab(style_tab, "Estilo")
+
+        background_tab = QWidget()
+        background = QFormLayout(background_tab)
+        self.background_path = QLineEdit()
+        self.background_path.setReadOnly(True)
+        self.background_path.setPlaceholderText("Nenhuma imagem escolhida")
+        self.background_path.textChanged.connect(self.emit_preview)
+        pick = QPushButton("Escolher…")
+        pick.clicked.connect(self.pick_background)
+        remove = QPushButton("Remover")
+        remove.clicked.connect(self.background_path.clear)
+        background_controls = QHBoxLayout()
+        background_controls.addWidget(self.background_path, 1)
+        background_controls.addWidget(pick)
+        background_controls.addWidget(remove)
+        background.addRow("Imagem", background_controls)
+        self.background_mode = self.choice(background, "Enquadramento", [
+            ("stretch", "Esticar"),
+            ("contain", "Encaixar imagem inteira"),
+            ("cover", "Preencher sem distorcer"),
+        ])
+        self.background_opacity = self.number(background, "Opacidade da imagem", 0, 100, "%")
+        tabs.addTab(background_tab, "Imagem de fundo")
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Salvar")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        reset = buttons.addButton("Restaurar padrões", QDialogButtonBox.ButtonRole.ResetRole)
+        reset.clicked.connect(lambda: self.load_settings(DEFAULT_APPEARANCE_SETTINGS))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.load_settings(settings)
+
+    def choice(self, form: QFormLayout, label: str, options: list[tuple[str, str]]) -> QComboBox:
+        combo = QComboBox()
+        for key, name in options:
+            combo.addItem(name, key)
+        combo.currentIndexChanged.connect(self.emit_preview)
+        form.addRow(label, combo)
+        return combo
+
+    def number(self, form: QFormLayout, label: str, minimum: int, maximum: int, suffix: str) -> QSpinBox:
+        field = QSpinBox()
+        field.setRange(minimum, maximum)
+        field.setSuffix(suffix)
+        field.valueChanged.connect(self.emit_preview)
+        form.addRow(label, field)
+        return field
+
+    def load_settings(self, settings: dict[str, str]):
+        self._loading_settings = True
+        for key, combo in (
+            ("theme", self.theme),
+            ("font_family", self.font_family),
+            ("density", self.density),
+            ("sidebar_position", self.sidebar_position),
+            ("background_mode", self.background_mode),
+        ):
+            index = combo.findData(settings[key])
+            if index < 0 and key == "font_family":
+                combo.addItem(settings[key], settings[key])
+                index = combo.count() - 1
+            combo.setCurrentIndex(max(0, index))
+        self.set_accent(accent_color(settings["accent_color"]))
+        self.font_size.setValue(int(settings["font_size"]))
+        self.background_path.setText(settings["background_image"])
+        self.background_opacity.setValue(int(settings["background_opacity"]))
+        self._loading_settings = False
+        self.emit_preview()
+
+    def set_accent(self, color: QColor):
+        sample = QPixmap(18, 18)
+        sample.fill(color)
+        self.accent.setIcon(QIcon(sample))
+        self.accent.setText(color.name())
+
+    def pick_accent(self):
+        color = QColorDialog.getColor(QColor(self.accent.text()), self, "Escolher cor de destaque")
+        if color.isValid():
+            self.set_accent(color)
+            self.emit_preview()
+
+    def pick_background(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Escolher imagem de fundo", "", "Imagens (*.png *.jpg *.jpeg *.bmp *.webp)",
+        )
+        if path:
+            if QPixmap(path).isNull():
+                QMessageBox.warning(self, "Imagem inválida", "Não foi possível carregar essa imagem.")
+            else:
+                self.background_path.setText(path)
+
+    def values(self) -> dict[str, str]:
+        return {
+            "theme": self.theme.currentData(),
+            "accent_color": self.accent.text(),
+            "font_size": str(self.font_size.value()),
+            "background_image": self.background_path.text(),
+            "font_family": self.font_family.currentData(),
+            "density": self.density.currentData(),
+            "sidebar_position": self.sidebar_position.currentData(),
+            "background_mode": self.background_mode.currentData(),
+            "background_opacity": str(self.background_opacity.value()),
+        }
+
+    def emit_preview(self, *_):
+        if not self._loading_settings:
+            self.preview_changed.emit(self.values())

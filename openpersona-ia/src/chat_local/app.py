@@ -1,18 +1,38 @@
 import base64
+import argparse
 import html
 import json
 import re
 import shutil
+import shlex
+import sqlite3
+import subprocess
 import sys
+from contextlib import closing
+from difflib import SequenceMatcher
 from threading import Event
+from time import monotonic
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, QSize, QThread, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QLocale, QObject, QSignalBlocker, QSize, QThread, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QIcon,
+    QPalette,
+    QPixmap,
+    QTextCharFormat,
+    QTextCursor,
+    QTextDocument,
+    QTextDocumentFragment,
+    QTextFormat,
+)
+from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtWidgets import (
     QApplication,
-    QColorDialog,
+    QBoxLayout,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -30,14 +50,18 @@ from PySide6.QtWidgets import (
     QPushButton,
     QInputDialog,
     QSpinBox,
+    QTextBrowser,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from chat_local.appearance import AppearanceDialog, AppearanceRoot, DENSITIES, THEMES, window_styles
 from chat_local.database import Database
+from chat_local.backup import create_backup, import_backup
 from chat_local.export import attachment_display_name, format_chat_export
 from chat_local.ollama import OllamaClient, OllamaError
+from chat_local.personas import PersonaLibrary
 
 
 DEFAULT_RESPONSE_INSTRUCTION = (
@@ -48,30 +72,62 @@ DEFAULT_RESPONSE_INSTRUCTION = (
     "Quando já tiver respondido, encerre."
 )
 
+MARKDOWN_FEATURES = (
+    QTextDocument.MarkdownFeature.MarkdownDialectGitHub
+    | QTextDocument.MarkdownFeature.MarkdownNoHTML
+)
+
+THINKING_CHECK_INTERVAL = 96
+MAX_THINKING_CHARS = 6000
+MAX_THINKING_SECONDS = 45
+
+
+def get_desktop_directory() -> Path:
+    try:
+        result = subprocess.run(
+            ["xdg-user-dir", "DESKTOP"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        if result.returncode == 0:
+            path = Path(result.stdout.strip()).expanduser()
+            if str(path) != str(Path.home()):
+                return path
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+    for name in ("Desktop", "Área de trabalho", "Area de trabalho"):
+        candidate = Path.home() / name
+        if candidate.is_dir():
+            return candidate
+    return Path.home() / "Desktop"
+
 
 def _has_repeated_thinking_loop(text: str) -> bool:
+    normalized_text = text.casefold()
     sentences = [
-        re.sub(r"\s+", " ", sentence).strip()
-        for sentence in re.split(r"[.!?\n]+", text.casefold())
-        if len(sentence.strip()) >= 20
-        and len(re.findall(r"\w+", sentence)) >= 4
-    ]
-    sentence_counts = {}
-    for sentence in sentences:
-        sentence_counts[sentence] = sentence_counts.get(sentence, 0) + 1
-        if sentence_counts[sentence] >= 3:
+        words for sentence in re.split(r"[.!?;\n]+", normalized_text)
+        if 4 <= len(words := re.findall(r"\w+", sentence)) <= 40
+    ][-12:]
+    for index, sentence in enumerate(sentences[2:], start=2):
+        repetitions = sum(
+            SequenceMatcher(None, earlier, sentence, autojunk=False).ratio() >= 0.82
+            for earlier in sentences[:index]
+        )
+        if repetitions >= 2:
             return True
 
-    words = re.findall(r"\w+", text.casefold())[-240:]
-    max_phrase_length = min(32, len(words) // 3)
-    for phrase_length in range(6, max_phrase_length + 1):
-        for start in range(len(words) - phrase_length * 3 + 1):
+    words = re.findall(r"\w+", normalized_text)[-240:]
+    for phrase_length in range(3, min(32, len(words) // 3) + 1):
+        repetitions = 4 if phrase_length < 6 else 3
+        span = phrase_length * repetitions
+        for start in range(len(words) - span + 1):
             phrase = words[start : start + phrase_length]
-            second = start + phrase_length
-            third = second + phrase_length
-            if (
-                phrase == words[second : second + phrase_length]
-                and phrase == words[third : third + phrase_length]
+            if all(
+                phrase == words[offset : offset + phrase_length]
+                for offset in range(start + phrase_length, start + span, phrase_length)
             ):
                 return True
     return False
@@ -80,6 +136,7 @@ def _has_repeated_thinking_loop(text: str) -> bool:
 class ChatWorker(QObject):
     chunk_received = Signal(str)
     thinking_received = Signal(str)
+    retrying_without_thinking = Signal(str)
     finished = Signal(str, str)
     cancelled = Signal(str, str, str)
     failed = Signal(str)
@@ -91,6 +148,7 @@ class ChatWorker(QObject):
         messages: list[dict],
         temperature: float,
         fast_mode: bool = False,
+        block_repetitive_thinking: bool = True,
     ):
         super().__init__()
         self.client = client
@@ -98,6 +156,7 @@ class ChatWorker(QObject):
         self.messages = messages
         self.temperature = temperature
         self.fast_mode = fast_mode
+        self.block_repetitive_thinking = block_repetitive_thinking
         self._cancel_event = Event()
         self._cancel_reason = ""
 
@@ -107,65 +166,124 @@ class ChatWorker(QObject):
         self._cancel_event.set()
         self.client.cancel_current_request()
 
-    def run(self):
-        try:
-            answer = []
-            thinking = []
-            last_thinking_check = 0
-            thinking_length = 0
-            for event_type, chunk in self.client.stream_chat_events(
-                self.model,
-                self.messages,
-                self.temperature,
-                self._cancel_event,
-                think=False if self.fast_mode else None,
-            ):
-                if event_type == "thinking":
-                    thinking.append(chunk)
-                    thinking_length += len(chunk)
-                    self.thinking_received.emit(chunk)
-                    if thinking_length - last_thinking_check >= 128:
-                        last_thinking_check = thinking_length
-                        if _has_repeated_thinking_loop("".join(thinking)):
-                            self.cancel("repetition")
-                            break
-                else:
+    def stream_attempt(
+        self, think: bool | None, answer: list[str], thinking: list[str],
+    ) -> str | None:
+        if self._cancel_event.is_set():
+            return None
+        thinking_started_at = None
+        thinking_length = 0
+        last_thinking_check = 0
+        has_answer = False
+        events = self.client.stream_chat_events(
+            self.model, self.messages, self.temperature, self._cancel_event, think=think,
+        )
+        with closing(events):
+            for event_type, chunk in events:
+                if self._cancel_event.is_set():
+                    return None
+                if event_type == "content":
                     answer.append(chunk)
+                    has_answer = has_answer or bool(chunk.strip())
                     self.chunk_received.emit(chunk)
-            if self._cancel_event.is_set():
-                self.cancelled.emit(
-                    "".join(answer),
-                    "".join(thinking),
-                    self._cancel_reason or "user",
-                )
-                return
-            self.finished.emit("".join(answer), "".join(thinking))
+                    continue
+
+                thinking.append(chunk)
+                self.thinking_received.emit(chunk)
+                if not self.block_repetitive_thinking or has_answer:
+                    continue
+
+                if thinking_started_at is None:
+                    thinking_started_at = monotonic()
+                thinking_length += len(chunk)
+                if (
+                    thinking_length >= MAX_THINKING_CHARS
+                    or monotonic() - thinking_started_at >= MAX_THINKING_SECONDS
+                ):
+                    return "thinking_limit"
+                if thinking_length - last_thinking_check >= THINKING_CHECK_INTERVAL:
+                    last_thinking_check = thinking_length
+                    if _has_repeated_thinking_loop("".join(thinking)):
+                        return "repetition"
+
+        if self.block_repetitive_thinking and thinking and not has_answer:
+            return "no_answer"
+        return None
+
+    def run(self):
+        answer = []
+        thinking = []
+        first_thinking = ""
+        error = ""
+        reason = None
+        try:
+            reason = self.stream_attempt(False if self.fast_mode else None, answer, thinking)
+            if reason and not self.fast_mode and not self._cancel_event.is_set():
+                first_thinking = "".join(thinking)
+                answer.clear()
+                thinking.clear()
+                self.retrying_without_thinking.emit(reason)
+                reason = self.stream_attempt(False, answer, thinking)
+                if not reason and not "".join(answer).strip():
+                    reason = "no_answer"
         except OllamaError as exc:
-            if self._cancel_event.is_set():
-                self.cancelled.emit(
-                    "".join(answer),
-                    "".join(thinking),
-                    self._cancel_reason or "user",
-                )
-            else:
-                self.failed.emit(str(exc))
+            error = str(exc) or "O Ollama não conseguiu gerar a resposta."
         except Exception as exc:
-            if self._cancel_event.is_set():
-                self.cancelled.emit(
-                    "".join(answer),
-                    "".join(thinking),
-                    self._cancel_reason or "user",
-                )
-            else:
-                self.failed.emit(
-                    f"Falha inesperada ao gerar resposta ({type(exc).__name__}): {exc}"
-                )
+            error = f"Falha inesperada ao gerar resposta ({type(exc).__name__}): {exc}"
+
+        final_answer = "".join(answer)
+        final_thinking = "".join(thinking)
+        if self._cancel_event.is_set():
+            self.cancelled.emit(final_answer, final_thinking or first_thinking, self._cancel_reason or "user")
+        elif error:
+            self.failed.emit(error)
+        elif reason:
+            self.cancelled.emit(final_answer, final_thinking or first_thinking, reason)
+        else:
+            self.finished.emit(final_answer, final_thinking)
+
+
+class ConversationView(QTextBrowser):
+    def __init__(self):
+        super().__init__()
+        self.link_color = self.palette().color(QPalette.ColorRole.Text)
+
+    def loadResource(self, resource_type, url):
+        # Model output is displayed without loading linked files or images.
+        return None
+
+    def set_link_color(self, color: QColor):
+        if self.link_color != color:
+            self.link_color = color
+            self.color_links()
+
+    def color_links(self, start: int = 0):
+        document = self.document()
+        block = document.findBlock(start)
+        anchors = []
+        while block.isValid():
+            fragment_iterator = block.begin()
+            while not fragment_iterator.atEnd():
+                fragment = fragment_iterator.fragment()
+                char_format = fragment.charFormat()
+                if char_format.isAnchor() and char_format.foreground().color() != self.link_color:
+                    anchors.append((fragment.position(), fragment.length()))
+                fragment_iterator += 1
+            block = block.next()
+        formatting = QTextCharFormat()
+        formatting.setForeground(self.link_color)
+        cursor = QTextCursor(document)
+        for position, length in anchors:
+            cursor.setPosition(position)
+            cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
+            cursor.mergeCharFormat(formatting)
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, initial_chat_id: int | None = None):
         super().__init__()
         self.setWindowTitle("OPENpersona.ia")
+        self.setObjectName("chatWindow")
         self.resize(1000, 700)
 
         self.data_dir = Path.home() / ".local" / "share" / "chat-local"
@@ -176,44 +294,100 @@ class MainWindow(QMainWindow):
         self.worker_thread = None
         self.worker = None
         self.generating_chat_id = None
+        self.continuing_message_id = None
+        self.regenerating_message_id = None
+        self.message_action_token = uuid4().hex
         self.fast_mode = False
+        self.block_repetitive_thinking = True
+        self.is_favorite = False
+        self.persona_voice_id = ""
+        self.persona_voice_language = ""
+        self.initial_chat_id = initial_chat_id
         self.pending_images: list[str] = []
         self.icon_path = ""
         self.appearance_settings = self.database.get_appearance_settings()
+        self.voice_settings = self.database.get_voice_settings()
+        self.simple_mode = self.database.get_simple_mode()
 
-        root = QWidget()
-        root.setObjectName("rootWidget")
+        root = AppearanceRoot()
         self.setCentralWidget(root)
         self.root_widget = root
         layout = QHBoxLayout(root)
+        self.columns = layout
 
-        sidebar = QVBoxLayout()
+        sidebar_panel = QWidget()
+        sidebar_panel.setObjectName("chatSidebar")
+        sidebar = QVBoxLayout(sidebar_panel)
+        sidebar.setContentsMargins(0, 0, 0, 0)
         self.chat_search = QLineEdit()
         self.chat_search.setPlaceholderText("Buscar conversas...")
         self.chat_search.textChanged.connect(self.load_chats)
         self.chat_list = QListWidget()
         self.chat_list.setIconSize(QSize(32, 32))
         self.chat_list.itemClicked.connect(self.open_chat)
-        new_chat_button = QPushButton("+ Novo chat")
-        new_chat_button.setObjectName("newChatButton")
-        new_chat_button.clicked.connect(self.open_new_chat_menu)
+        self.favorite_chat_button = QPushButton("☆ Favoritar conversa")
+        self.favorite_chat_button.setCheckable(True)
+        self.favorite_chat_button.clicked.connect(self.toggle_chat_favorite)
+        self.new_chat_button = QPushButton("+ Novo chat")
+        self.new_chat_button.setObjectName("newChatButton")
+        self.new_chat_button.clicked.connect(self.open_new_chat_menu)
         rename_chat_button = QPushButton("Renomear chat")
         rename_chat_button.clicked.connect(self.rename_chat)
         delete_chat_button = QPushButton("Excluir chat")
         delete_chat_button.clicked.connect(self.delete_chat)
+        shortcut_button = QPushButton("Criar atalho na Área de Trabalho")
+        shortcut_button.clicked.connect(self.create_desktop_shortcut)
         export_button = QPushButton("Exportar conversa")
         export_button.clicked.connect(self.export_current_chat)
+        backup_export_button = QPushButton("Exportar backup completo")
+        backup_export_button.clicked.connect(self.export_full_backup)
+        backup_import_button = QPushButton("Importar backup")
+        backup_import_button.clicked.connect(self.import_full_backup)
         copy_button = QPushButton("Copiar última resposta")
         copy_button.clicked.connect(self.copy_last_response)
+        self.speak_button = QPushButton("Ouvir última resposta")
+        self.speak_button.clicked.connect(self.speak_last_response)
+        self.stop_speech_button = QPushButton("Parar áudio")
+        self.stop_speech_button.clicked.connect(self.stop_speech)
+        self.stop_speech_button.setEnabled(False)
+        configure_voice_button = QPushButton("Configurar voz")
+        configure_voice_button.clicked.connect(self.open_voice_settings)
         regenerate_button = QPushButton("Regenerar resposta")
         regenerate_button.clicked.connect(self.regenerate_response)
         sidebar.addWidget(self.chat_search)
-        sidebar.addWidget(new_chat_button)
+        sidebar.addWidget(self.new_chat_button)
+        sidebar.addWidget(self.favorite_chat_button)
         sidebar.addWidget(self.chat_list)
         sidebar.addWidget(rename_chat_button)
+        sidebar.addWidget(shortcut_button)
         sidebar.addWidget(export_button)
+        sidebar.addWidget(backup_export_button)
+        sidebar.addWidget(backup_import_button)
         sidebar.addWidget(copy_button)
+        sidebar.addWidget(self.speak_button)
+        sidebar.addWidget(self.stop_speech_button)
+        sidebar.addWidget(configure_voice_button)
         sidebar.addWidget(regenerate_button)
+        self.continue_button = QPushButton("Continuar resposta interrompida")
+        self.continue_button.clicked.connect(self.continue_response)
+        self.continue_button.setEnabled(False)
+        self.simple_mode_hidden_widgets = [
+            self.chat_search,
+            self.favorite_chat_button,
+            rename_chat_button,
+            shortcut_button,
+            export_button,
+            backup_export_button,
+            backup_import_button,
+            copy_button,
+            self.speak_button,
+            self.stop_speech_button,
+            configure_voice_button,
+            regenerate_button,
+            self.continue_button,
+            delete_chat_button,
+        ]
+        sidebar.addWidget(self.continue_button)
         sidebar.addWidget(delete_chat_button)
 
         content = QVBoxLayout()
@@ -227,11 +401,17 @@ class MainWindow(QMainWindow):
         appearance_button = QPushButton("Aparência")
         appearance_button.clicked.connect(self.open_appearance_settings)
         model_layout.addWidget(appearance_button)
+        self.simple_mode_button = QPushButton("Modo simples")
+        self.simple_mode_button.setCheckable(True)
+        self.simple_mode_button.toggled.connect(self.set_simple_mode)
+        model_layout.addWidget(self.simple_mode_button)
+        self.simple_mode_hidden_widgets.extend([save_button, appearance_button])
 
-        persona = QFormLayout()
+        self.persona_panel = QWidget()
+        persona = QFormLayout(self.persona_panel)
         self.title_edit = QLineEdit()
         self.system_edit = QTextEdit()
-        self.system_edit.setMaximumHeight(110)
+        self.system_edit.setFixedHeight(64)
         icon_controls = QHBoxLayout()
         self.icon_preview = QLabel("Sem ícone")
         self.icon_preview.setFixedSize(56, 56)
@@ -252,10 +432,53 @@ class MainWindow(QMainWindow):
         persona.addRow("Ícone da IA", icon_controls)
         persona.addRow("Instrucoes", self.system_edit)
         persona.addRow("Temperatura", self.temperature_edit)
+        self.fast_mode_checkbox = QCheckBox("Resposta direta")
+        self.fast_mode_checkbox.setToolTip("Pede ao Ollama para responder sem pensamento estendido.")
+        self.fast_mode_checkbox.toggled.connect(self.set_fast_mode)
+        self.block_repetitive_thinking_checkbox = QCheckBox(
+            "Recuperar travamentos"
+        )
+        self.block_repetitive_thinking_checkbox.setToolTip(
+            "Tenta novamente em modo direto se o pensamento se repetir, ultrapassar o limite "
+            "ou terminar sem resposta."
+        )
+        self.block_repetitive_thinking_checkbox.setChecked(True)
+        self.block_repetitive_thinking_checkbox.toggled.connect(
+            self.set_repetitive_thinking_block
+        )
+        generation_options = QHBoxLayout()
+        generation_options.addWidget(self.fast_mode_checkbox)
+        generation_options.addWidget(self.block_repetitive_thinking_checkbox)
+        generation_options.addStretch()
+        persona.addRow("Geração", generation_options)
+        self.persona_voice_button = QPushButton("Voz da persona: padrão")
+        self.persona_voice_button.clicked.connect(self.open_persona_voice_settings)
+        persona.addRow("Voz da persona", self.persona_voice_button)
 
-        self.messages_edit = QTextEdit()
+        self.messages_edit = ConversationView()
         self.messages_edit.setReadOnly(True)
+        self.messages_edit.setMinimumHeight(62)
+        self.messages_edit.setOpenLinks(False)
+        self.messages_edit.anchorClicked.connect(self.handle_message_action)
         self.messages_edit.setObjectName("messagesEdit")
+        self.message_search_panel = QWidget()
+        message_search_row = QHBoxLayout(self.message_search_panel)
+        message_search_row.setContentsMargins(0, 0, 0, 0)
+        self.message_search_edit = QLineEdit()
+        self.message_search_edit.setPlaceholderText("Buscar nesta conversa...")
+        self.message_search_edit.textChanged.connect(self.reset_message_search)
+        self.message_search_edit.returnPressed.connect(self.find_next_message_match)
+        previous_match_button = QPushButton("Anterior")
+        previous_match_button.clicked.connect(self.find_previous_message_match)
+        next_match_button = QPushButton("Próximo")
+        next_match_button.clicked.connect(self.find_next_message_match)
+        message_search_row.addWidget(self.message_search_edit, 1)
+        message_search_row.addWidget(previous_match_button)
+        message_search_row.addWidget(next_match_button)
+        self.last_message_search_query = ""
+        self.thinking_panel = QWidget()
+        thinking_layout = QVBoxLayout(self.thinking_panel)
+        thinking_layout.setContentsMargins(0, 0, 0, 0)
         self.thinking_toggle = QPushButton("Pensamento do modelo")
         self.thinking_toggle.setCheckable(True)
         self.thinking_toggle.setEnabled(False)
@@ -264,9 +487,14 @@ class MainWindow(QMainWindow):
         self.thinking_edit.setMaximumHeight(150)
         self.thinking_edit.hide()
         self.thinking_toggle.toggled.connect(self.thinking_edit.setVisible)
+        thinking_layout.addWidget(self.thinking_toggle)
+        thinking_layout.addWidget(self.thinking_edit)
+        self.simple_mode_hidden_widgets.extend(
+            [self.persona_panel, self.message_search_panel]
+        )
         self.input_edit = QTextEdit()
         self.input_edit.setObjectName("inputEdit")
-        self.input_edit.setFixedHeight(90)
+        self.default_chat_font = self.messages_edit.font()
         attachment_row = QHBoxLayout()
         attach_button = QPushButton("Anexar imagens")
         attach_button.clicked.connect(self.choose_message_images)
@@ -283,11 +511,22 @@ class MainWindow(QMainWindow):
         self.abort_button.clicked.connect(self.abort_generation)
         self.abort_button.hide()
         self.status_label = QLabel("")
+        speech_engines = QTextToSpeech.availableEngines()
+        speech_engine = next(
+            (engine for engine in speech_engines if engine != "mock"),
+            None,
+        )
+        self.speech = (
+            QTextToSpeech(speech_engine, self) if speech_engine is not None else None
+        )
+        if self.speech is not None:
+            self.apply_voice_settings()
+            self.speech.stateChanged.connect(self.on_speech_state_changed)
 
         content.addLayout(model_layout)
-        content.addLayout(persona)
-        content.addWidget(self.thinking_toggle)
-        content.addWidget(self.thinking_edit)
+        content.addWidget(self.persona_panel)
+        content.addWidget(self.thinking_panel)
+        content.addWidget(self.message_search_panel)
         content.addWidget(self.messages_edit, 1)
         content.addLayout(attachment_row)
         content.addWidget(self.input_edit)
@@ -297,205 +536,84 @@ class MainWindow(QMainWindow):
         content.addLayout(send_controls)
         content.addWidget(self.status_label)
 
-        layout.addLayout(sidebar, 1)
+        layout.addWidget(sidebar_panel, 1)
         layout.addLayout(content, 3)
+        self.sidebar_layout = sidebar
+        self.content_layout = content
 
         self.apply_appearance()
+        self.apply_simple_mode()
         self.load_models()
         self.load_chats()
 
+    def set_simple_mode(self, enabled: bool):
+        if enabled and self.chat_search.text():
+            self.chat_search.clear()
+        self.simple_mode = enabled
+        self.database.save_simple_mode(enabled)
+        self.apply_simple_mode()
+
+    def apply_simple_mode(self):
+        was_blocked = self.simple_mode_button.blockSignals(True)
+        self.simple_mode_button.setChecked(self.simple_mode)
+        self.simple_mode_button.blockSignals(was_blocked)
+        self.simple_mode_button.setText(
+            "Sair do modo simples" if self.simple_mode else "Modo simples"
+        )
+        for widget in self.simple_mode_hidden_widgets:
+            widget.setVisible(not self.simple_mode)
+        if self.simple_mode:
+            self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
+
     def open_appearance_settings(self):
-        settings = self.appearance_settings
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Aparência")
-        form = QFormLayout(dialog)
-
-        theme_combo = QComboBox()
-        theme_combo.addItem("Seguir o sistema", "system")
-        theme_combo.addItem("Claro", "light")
-        theme_combo.addItem("Escuro", "dark")
-        theme_index = theme_combo.findData(settings["theme"])
-        if theme_index >= 0:
-            theme_combo.setCurrentIndex(theme_index)
-        form.addRow("Tema", theme_combo)
-
-        accent_color = QColor(settings["accent_color"])
-        if not accent_color.isValid():
-            accent_color = QColor("#4f46e5")
-        selected_accent = {"value": accent_color.name()}
-        accent_button = QPushButton(selected_accent["value"])
-
-        def update_accent_color():
-            color = QColorDialog.getColor(
-                QColor(selected_accent["value"]),
-                dialog,
-                "Escolher cor de destaque",
-            )
-            if color.isValid():
-                selected_accent["value"] = color.name()
-                accent_button.setText(color.name())
-
-        accent_button.clicked.connect(update_accent_color)
-        form.addRow("Cor de destaque", accent_button)
-
-        font_size = QSpinBox()
-        font_size.setRange(10, 24)
-        font_size.setValue(int(settings["font_size"]))
-        font_size.setSuffix(" pt")
-        form.addRow("Texto das conversas", font_size)
-
-        background_row = QHBoxLayout()
-        background_edit = QLineEdit(settings["background_image"])
-        background_edit.setReadOnly(True)
-        background_edit.setPlaceholderText("Nenhuma imagem escolhida")
-        choose_background_button = QPushButton("Escolher imagem")
-        clear_background_button = QPushButton("Remover")
-
-        def choose_background():
-            path, _ = QFileDialog.getOpenFileName(
-                dialog,
-                "Escolher imagem de fundo",
-                "",
-                "Imagens (*.png *.jpg *.jpeg *.bmp *.webp)",
-            )
-            if path:
-                background_edit.setText(path)
-
-        choose_background_button.clicked.connect(choose_background)
-        clear_background_button.clicked.connect(lambda: background_edit.clear())
-        background_row.addWidget(background_edit, 1)
-        background_row.addWidget(choose_background_button)
-        background_row.addWidget(clear_background_button)
-        form.addRow("Imagem de fundo do app", background_row)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        background_image = background_edit.text()
-        if background_image and QPixmap(background_image).isNull():
-            QMessageBox.warning(
-                self,
-                "Imagem inválida",
-                "Não foi possível carregar essa imagem de fundo.",
-            )
-            return
-
-        self.database.save_appearance_settings(
-            theme_combo.currentData(),
-            selected_accent["value"],
-            font_size.value(),
-            background_image,
-        )
-        self.appearance_settings = self.database.get_appearance_settings()
+        dialog = AppearanceDialog(self, self.appearance_settings)
+        dialog.preview_changed.connect(self.apply_appearance)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            settings = dialog.values()
+            try:
+                self.database.save_appearance_settings(
+                    **{
+                        **settings,
+                        "font_size": int(settings["font_size"]),
+                        "background_opacity": int(settings["background_opacity"]),
+                    }
+                )
+            except sqlite3.Error as exc:
+                QMessageBox.warning(self, "Aparência", f"Não foi possível salvar as preferências: {exc}")
+            else:
+                self.appearance_settings = self.database.get_appearance_settings()
         self.apply_appearance()
 
-    def apply_appearance(self):
-        settings = self.appearance_settings
-        accent = QColor(settings["accent_color"])
-        if not accent.isValid():
-            accent = QColor("#4f46e5")
-        accent_color = accent.name()
+    def apply_appearance(self, settings: dict[str, str] | None = None):
+        settings = self.appearance_settings if settings is None else settings
+        style = window_styles(settings)
+        if self.styleSheet() != style:
+            self.setStyleSheet(style)
+        self.root_widget.set_appearance(settings)
+        _, theme_colors = THEMES[settings["theme"]]
+        link_color = QColor(theme_colors[2]) if theme_colors else self.palette().color(QPalette.ColorRole.WindowText)
+        self.messages_edit.set_link_color(link_color)
 
-        if settings["theme"] == "dark":
-            background = "#1f2329"
-            surface = "#292f38"
-            text = "#f3f4f6"
-            border = "#454d59"
-            theme_styles = f"""
-                QWidget {{ color: {text}; }}
-                QMainWindow, QWidget#rootWidget {{ background-color: {background}; }}
-                QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox, QSpinBox, QListWidget {{
-                    background-color: {surface};
-                    color: {text};
-                    border: 1px solid {border};
-                    border-radius: 5px;
-                    padding: 5px;
-                }}
-                QPushButton {{
-                    color: {text};
-                    background-color: {surface};
-                    border: 1px solid {border};
-                    border-radius: 5px;
-                    padding: 6px 10px;
-                }}
-                QListWidget::item:selected {{
-                    background-color: {accent_color};
-                    color: white;
-                }}
-            """
-        elif settings["theme"] == "light":
-            background = "#f4f6f9"
-            surface = "#ffffff"
-            text = "#20242b"
-            border = "#cbd2dc"
-            theme_styles = f"""
-                QWidget {{ color: {text}; }}
-                QMainWindow, QWidget#rootWidget {{ background-color: {background}; }}
-                QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox, QSpinBox, QListWidget {{
-                    background-color: {surface};
-                    color: {text};
-                    border: 1px solid {border};
-                    border-radius: 5px;
-                    padding: 5px;
-                }}
-                QPushButton {{
-                    color: {text};
-                    background-color: {surface};
-                    border: 1px solid {border};
-                    border-radius: 5px;
-                    padding: 6px 10px;
-                }}
-                QListWidget::item:selected {{
-                    background-color: {accent_color};
-                    color: white;
-                }}
-            """
-        else:
-            theme_styles = ""
+        _, (spacing, margin, editor_height, icon_size, _) = DENSITIES[settings["density"]]
+        self.columns.setDirection(
+            QBoxLayout.Direction.LeftToRight
+            if settings["sidebar_position"] == "left"
+            else QBoxLayout.Direction.RightToLeft
+        )
+        self.columns.setContentsMargins(margin, margin, margin, margin)
+        self.columns.setSpacing(spacing)
+        self.sidebar_layout.setSpacing(min(spacing, 6))
+        self.content_layout.setSpacing(spacing)
+        self.chat_list.setIconSize(QSize(icon_size, icon_size))
+        self.input_edit.setFixedHeight(editor_height)
 
-        accent_styles = f"""
-            QPushButton#sendButton, QPushButton#newChatButton {{
-                background-color: {accent_color};
-                color: white;
-                border: 1px solid {accent_color};
-                border-radius: 5px;
-                padding: 6px 10px;
-            }}
-            QPushButton#sendButton:hover, QPushButton#newChatButton:hover {{
-                background-color: {accent_color};
-                border-color: {accent_color};
-            }}
-            QLineEdit:focus, QTextEdit:focus, QComboBox:focus,
-            QDoubleSpinBox:focus, QSpinBox:focus {{
-                border: 1px solid {accent_color};
-            }}
-        """
-
-        background_image = settings["background_image"]
-        if background_image and not QPixmap(background_image).isNull():
-            image_url = QUrl.fromLocalFile(background_image).toString()
-            theme_styles += f"""
-                QWidget#rootWidget {{
-                    border-image: url("{image_url}") 0 0 0 0 stretch stretch;
-                }}
-            """
-
-        app = QApplication.instance()
-        if app:
-            app.setStyleSheet(theme_styles + accent_styles)
-
-        font = self.messages_edit.font()
+        font = QFont(self.default_chat_font)
+        if settings["font_family"]:
+            font.setFamily(settings["font_family"])
         font.setPointSize(int(settings["font_size"]))
-        self.messages_edit.setFont(font)
-        self.input_edit.setFont(font)
+        for editor in (self.messages_edit, self.input_edit, self.thinking_edit):
+            editor.setFont(font)
+            editor.document().setDefaultFont(font)
 
     def load_models(self):
         try:
@@ -505,9 +623,20 @@ class MainWindow(QMainWindow):
         except OllamaError as exc:
             QMessageBox.warning(self, "Ollama", str(exc))
 
-    def load_chats(self):
+    def load_chats(self, *_):
         selected_chat_id = self.chat_id
+        if selected_chat_id is None:
+            selected_chat_id = self.initial_chat_id
+            self.initial_chat_id = None
+            if selected_chat_id is not None and self.database.get_chat(selected_chat_id) is None:
+                QMessageBox.warning(
+                    self,
+                    "Atalho",
+                    "A conversa vinculada a este atalho não existe mais.",
+                )
+                selected_chat_id = None
         query = self.chat_search.text().strip().casefold()
+        selected_item = None
         self.chat_list.clear()
         for chat in self.database.list_chats():
             if query and query not in chat["title"].casefold():
@@ -522,10 +651,24 @@ class MainWindow(QMainWindow):
             item.setData(256, chat["id"])
             self.chat_list.addItem(item)
             if chat["id"] == selected_chat_id:
-                self.chat_list.setCurrentItem(item)
-        if self.chat_list.count() and selected_chat_id is None:
-            self.chat_list.setCurrentRow(0)
-            self.open_chat(self.chat_list.currentItem())
+                selected_item = item
+        if selected_item is None and selected_chat_id is None:
+            selected_item = self.chat_list.item(0)
+        if selected_item is not None:
+            self.chat_list.setCurrentItem(selected_item)
+            if selected_item.data(256) != self.chat_id:
+                self.open_chat(selected_item)
+
+    def toggle_chat_favorite(self, enabled: bool):
+        if self.chat_id is None:
+            self.favorite_chat_button.setChecked(False)
+            return
+        self.is_favorite = enabled
+        self.database.set_chat_favorite(self.chat_id, enabled)
+        self.favorite_chat_button.setText(
+            "★ Remover dos favoritos" if enabled else "☆ Favoritar conversa"
+        )
+        self.load_chats()
 
     def open_new_chat_menu(self):
         menu = QMenu(self)
@@ -565,37 +708,73 @@ class MainWindow(QMainWindow):
                     name, prompt, fast
                 ),
             )
+        menu.addSeparator()
+        menu.addAction("Biblioteca de personas…", self.open_persona_library)
         button = self.sender()
         if isinstance(button, QPushButton):
             menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+
+    def open_persona_library(self):
+        model = self.model_combo.currentText()
+        settings = None
+        if self.chat_id is not None and model:
+            settings = {
+                "model": model,
+                "system_prompt": self.system_edit.toPlainText().strip(),
+                "temperature": self.temperature_edit.value(),
+                "icon_path": self.icon_path,
+                "fast_mode": self.fast_mode,
+                "block_repetitive_thinking": self.block_repetitive_thinking,
+                "voice_language": self.persona_voice_language,
+                "voice_id": self.persona_voice_id,
+            }
+        dialog = PersonaLibrary(self, self.database, self.title_edit.text(), settings)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            template = dialog.selected_template()
+            if template is not None:
+                self.create_chat(template["name"], **template["settings"])
 
     def create_chat(
         self,
         title: str = "Novo chat",
         system_prompt: str = "",
         fast_mode: bool = False,
+        block_repetitive_thinking: bool = True,
+        *,
+        model: str | None = None,
+        temperature: float = 0.7,
+        icon_path: str = "",
+        voice_language: str = "",
+        voice_id: str = "",
     ):
-        model = self.model_combo.currentText()
+        if model is None:
+            model = self.model_combo.currentText()
         if not model:
             QMessageBox.warning(self, "Modelo", "Nenhum modelo Ollama disponivel.")
+            return
+        if self.model_combo.findText(model) < 0:
+            QMessageBox.warning(self, "Modelo indisponível", f"O modelo {model} não está disponível no Ollama.")
             return
         self.chat_search.clear()
         chat_id = self.database.create_chat(
             title,
             model,
             system_prompt,
+            temperature=temperature,
+            icon_path=icon_path,
             fast_mode=fast_mode,
+            block_repetitive_thinking=block_repetitive_thinking,
+            voice_language=voice_language,
+            voice_id=voice_id,
         )
         self.chat_id = chat_id
         self.load_chats()
-        for row in range(self.chat_list.count()):
-            item = self.chat_list.item(row)
-            if item.data(256) == chat_id:
-                self.chat_list.setCurrentItem(item)
-                self.open_chat(item)
-                break
-        self.title_edit.setFocus()
-        self.title_edit.selectAll()
+        self.open_chat(self.chat_list.currentItem())
+        if self.simple_mode:
+            self.input_edit.setFocus()
+        else:
+            self.title_edit.setFocus()
+            self.title_edit.selectAll()
 
     def rename_chat(self):
         if self.chat_id is None:
@@ -623,9 +802,88 @@ class MainWindow(QMainWindow):
             chat["temperature"],
             chat["icon_path"],
             bool(chat["fast_mode"]),
+            bool(chat["block_repetitive_thinking"]),
+            bool(chat["is_favorite"]),
+            chat["voice_language"],
+            chat["voice_id"],
         )
         self.title_edit.setText(title)
         self.load_chats()
+
+    def create_desktop_shortcut(self):
+        if self.chat_id is None:
+            QMessageBox.information(
+                self,
+                "Criar atalho",
+                "Selecione uma conversa antes de criar o atalho.",
+            )
+            return
+
+        chat = self.database.get_chat(self.chat_id)
+        if chat is None:
+            return
+
+        desktop_dir = get_desktop_directory()
+        try:
+            desktop_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Falha ao criar atalho",
+                f"Não foi possível acessar a Área de Trabalho: {exc}",
+            )
+            return
+
+        safe_name = re.sub(r'[<>:"/\\|?*\n\r]+', "-", chat["title"]).strip(" .")
+        if not safe_name:
+            safe_name = "Conversa"
+        shortcut_path = desktop_dir / f"{safe_name}.desktop"
+
+        exec_command = (
+            f"{shlex.quote(sys.executable)} -m chat_local.app "
+            f"--chat-id {self.chat_id}"
+        )
+        icon_path = chat["icon_path"] if Path(chat["icon_path"]).is_file() else ""
+        icon_line = f"Icon={icon_path}\n" if icon_path else ""
+        content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            f"Name={chat['title'].replace(chr(10), ' ').replace(chr(13), ' ')}\n"
+            f"Comment=Abrir conversa OPENpersona.ia\n"
+            f"Exec={exec_command}\n"
+            f"{icon_line}"
+            "Terminal=false\n"
+            "Categories=Utility;\n"
+        )
+        try:
+            shortcut_path.write_text(content, encoding="utf-8")
+            shortcut_path.chmod(shortcut_path.stat().st_mode | 0o111)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Falha ao criar atalho",
+                f"Não foi possível criar o atalho: {exc}",
+            )
+            return
+
+        QMessageBox.information(
+            self,
+            "Atalho criado",
+            f"O atalho foi criado em:\n{shortcut_path}",
+        )
+
+    def set_fast_mode(self, enabled: bool):
+        self.fast_mode = enabled
+        if self.chat_id is not None:
+            self.database.set_chat_fast_mode(self.chat_id, enabled)
+
+    def set_repetitive_thinking_block(self, enabled: bool):
+        self.block_repetitive_thinking = enabled
+        if self.chat_id is not None:
+            self.database.set_block_repetitive_thinking(
+                self.chat_id,
+                enabled,
+            )
 
     def open_chat(self, item):
         if item is None:
@@ -634,17 +892,43 @@ class MainWindow(QMainWindow):
         chat = self.database.get_chat(chat_id)
         if chat is None:
             return
+        self.stop_speech()
         self.chat_id = chat_id
+        self.is_favorite = bool(chat["is_favorite"])
+        self.favorite_chat_button.blockSignals(True)
+        self.favorite_chat_button.setChecked(bool(chat["is_favorite"]))
+        self.favorite_chat_button.setText(
+            "★ Remover dos favoritos"
+            if chat["is_favorite"]
+            else "☆ Favoritar conversa"
+        )
+        self.favorite_chat_button.blockSignals(False)
         self.title_edit.setText(chat["title"])
         self.system_edit.setPlainText(chat["system_prompt"])
         self.temperature_edit.setValue(chat["temperature"])
         self.fast_mode = bool(chat["fast_mode"])
+        self.block_repetitive_thinking = bool(
+            chat["block_repetitive_thinking"]
+        )
+        with QSignalBlocker(self.fast_mode_checkbox):
+            self.fast_mode_checkbox.setChecked(self.fast_mode)
+        with QSignalBlocker(self.block_repetitive_thinking_checkbox):
+            self.block_repetitive_thinking_checkbox.setChecked(self.block_repetitive_thinking)
+        self.persona_voice_id = chat["voice_id"]
+        self.persona_voice_language = chat["voice_language"]
+        self.update_persona_voice_button()
+        self.apply_chat_voice_settings()
         self.set_icon_path(chat["icon_path"])
         self.clear_pending_images()
         model_index = self.model_combo.findText(chat["model"])
         if model_index >= 0:
             self.model_combo.setCurrentIndex(model_index)
-        messages = self.database.list_messages(chat_id)
+        self.render_current_chat()
+        self.refresh_continue_button()
+
+    def render_current_chat(self, keep_thinking_open: bool = False):
+        thinking_was_open = keep_thinking_open and self.thinking_toggle.isChecked()
+        messages = self.database.list_messages(self.chat_id)
         self.messages_edit.clear()
         latest_thinking = ""
         for message in messages:
@@ -653,10 +937,78 @@ class MainWindow(QMainWindow):
                 message["content"],
                 json.loads(message["image_paths"]),
                 bool(message["interrupted"]),
+                message_id=message["id"],
+                can_regenerate=message["id"] == messages[-1]["id"],
             )
             if message["role"] == "assistant" and message["thinking"]:
                 latest_thinking = message["thinking"]
         self.show_saved_thinking(latest_thinking)
+        if latest_thinking and thinking_was_open:
+            self.thinking_toggle.setChecked(True)
+
+    def reset_message_search(self, query: str):
+        self.last_message_search_query = ""
+
+    def find_next_message_match(self):
+        self.find_message_match(backward=False)
+
+    def find_previous_message_match(self):
+        self.find_message_match(backward=True)
+
+    def find_message_match(self, backward: bool):
+        query = self.message_search_edit.text()
+        if not query:
+            self.status_label.setText("Digite o texto que deseja localizar.")
+            return
+
+        cursor = self.messages_edit.textCursor()
+        if query != self.last_message_search_query:
+            cursor = QTextCursor(self.messages_edit.document())
+            cursor.movePosition(QTextCursor.MoveOperation.Start)
+            self.last_message_search_query = query
+        if backward:
+            match = self.messages_edit.document().find(
+                query,
+                cursor,
+                QTextDocument.FindFlag.FindBackward,
+            )
+        else:
+            match = self.messages_edit.document().find(query, cursor)
+        if match.isNull():
+            cursor = QTextCursor(self.messages_edit.document())
+            cursor.movePosition(
+                QTextCursor.MoveOperation.End
+                if backward
+                else QTextCursor.MoveOperation.Start
+            )
+            if backward:
+                match = self.messages_edit.document().find(
+                    query,
+                    cursor,
+                    QTextDocument.FindFlag.FindBackward,
+                )
+            else:
+                match = self.messages_edit.document().find(query, cursor)
+        if match.isNull():
+            self.status_label.setText("Texto não encontrado nesta conversa.")
+            return
+        self.messages_edit.setTextCursor(match)
+        self.messages_edit.ensureCursorVisible()
+        self.status_label.setText("Correspondência encontrada.")
+
+    def refresh_continue_button(self):
+        messages = (
+            self.database.list_messages(self.chat_id)
+            if self.chat_id is not None
+            else []
+        )
+        can_continue = bool(
+            messages
+            and messages[-1]["role"] == "assistant"
+            and messages[-1]["interrupted"]
+            and self.worker_thread is None
+        )
+        self.continue_button.setEnabled(can_continue)
 
     def show_saved_thinking(self, thinking: str):
         self.thinking_edit.setPlainText(thinking)
@@ -666,10 +1018,346 @@ class MainWindow(QMainWindow):
             "Ver pensamento do modelo" if thinking else "Pensamento não disponível"
         )
 
+    @staticmethod
+    def voice_identifier(voice) -> str:
+        return f"{voice.locale().name()}::{voice.name()}"
+
+    def apply_voice_settings(self, settings: dict[str, str] | None = None):
+        if self.speech is None:
+            return
+        settings = settings or self.voice_settings
+        locales = self.speech.availableLocales()
+        language = settings["language"]
+        locale = next(
+            (available for available in locales if available.name() == language),
+            None,
+        )
+        if locale is None:
+            locale = next(
+                (available for available in locales if available.name() == "pt_BR"),
+                self.speech.locale(),
+            )
+        self.speech.setLocale(locale)
+
+        voices = self.speech.availableVoices()
+        selected_voice = next(
+            (
+                voice
+                for voice in voices
+                if self.voice_identifier(voice) == settings["voice_id"]
+            ),
+            None,
+        )
+        if selected_voice is None and locale.name() == "pt_BR":
+            selected_voice = next(
+                (voice for voice in voices if voice.name() == "Portuguese (Brazil)"),
+                None,
+            )
+        if selected_voice is not None:
+            self.speech.setVoice(selected_voice)
+        self.speech.setRate(float(settings["rate"]))
+        self.speech.setPitch(float(settings["pitch"]))
+        self.speech.setVolume(float(settings["volume"]))
+
+    def open_voice_settings(self):
+        if self.speech is None:
+            QMessageBox.warning(
+                self,
+                "Voz indisponível",
+                "Não há um mecanismo de voz instalado. Instale e configure "
+                "o Speech Dispatcher com vozes disponíveis.",
+            )
+            return
+
+        locales = self.speech.availableLocales()
+        if not locales:
+            QMessageBox.warning(
+                self,
+                "Vozes indisponíveis",
+                "O mecanismo de voz não encontrou idiomas instalados.",
+            )
+            return
+
+        self.stop_speech()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Configurar voz")
+        form = QFormLayout(dialog)
+
+        language_combo = QComboBox()
+        for locale in sorted(
+            locales,
+            key=lambda available: (
+                available.nativeLanguageName().casefold(),
+                available.name(),
+            ),
+        ):
+            language_name = locale.nativeLanguageName() or locale.name()
+            language_combo.addItem(
+                f"{language_name} ({locale.name()})",
+                locale.name(),
+            )
+        language_index = language_combo.findData(self.voice_settings["language"])
+        if language_index < 0:
+            language_index = language_combo.findData("pt_BR")
+        language_combo.setCurrentIndex(max(0, language_index))
+        form.addRow("Idioma", language_combo)
+
+        voice_combo = QComboBox()
+
+        def populate_voices():
+            language = language_combo.currentData()
+            locale = next(
+                (available for available in locales if available.name() == language),
+                None,
+            )
+            if locale is None:
+                return
+            self.speech.setLocale(locale)
+            voice_combo.clear()
+            for voice in self.speech.availableVoices():
+                voice_combo.addItem(voice.name(), self.voice_identifier(voice))
+
+            desired_voice = self.voice_settings["voice_id"]
+            voice_index = voice_combo.findData(desired_voice)
+            if voice_index < 0:
+                current_voice_id = self.voice_identifier(self.speech.voice())
+                voice_index = voice_combo.findData(current_voice_id)
+            if voice_index >= 0:
+                voice_combo.setCurrentIndex(voice_index)
+
+        populate_voices()
+        language_combo.currentIndexChanged.connect(populate_voices)
+        form.addRow("Voz instalada", voice_combo)
+
+        rate = QDoubleSpinBox()
+        rate.setRange(-1, 1)
+        rate.setSingleStep(0.1)
+        rate.setValue(float(self.voice_settings["rate"]))
+        form.addRow("Velocidade", rate)
+
+        pitch = QDoubleSpinBox()
+        pitch.setRange(-1, 1)
+        pitch.setSingleStep(0.1)
+        pitch.setValue(float(self.voice_settings["pitch"]))
+        form.addRow("Tom", pitch)
+
+        volume = QSpinBox()
+        volume.setRange(0, 100)
+        volume.setSingleStep(5)
+        volume.setSuffix("%")
+        volume.setValue(round(float(self.voice_settings["volume"]) * 100))
+        form.addRow("Volume", volume)
+
+        auto_read = QCheckBox("Ler respostas automaticamente")
+        auto_read.setChecked(self.voice_settings["auto_read"] == "1")
+        form.addRow(auto_read)
+
+        def current_settings() -> dict[str, str | bool]:
+            return {
+                "language": language_combo.currentData(),
+                "voice_id": voice_combo.currentData() or "",
+                "rate": str(rate.value()),
+                "pitch": str(pitch.value()),
+                "volume": str(volume.value() / 100),
+                "auto_read": auto_read.isChecked(),
+            }
+
+        preview_button = QPushButton("Testar voz")
+        preview_button.setObjectName("previewVoiceButton")
+
+        def preview_voice():
+            self.apply_voice_settings(current_settings())
+            self.speech.say("Olá! Esta é uma prévia da voz selecionada.")
+
+        preview_button.clicked.connect(preview_voice)
+        form.addRow(preview_button)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            self.stop_speech()
+            self.apply_chat_voice_settings()
+            return
+
+        self.stop_speech()
+        selected_settings = current_settings()
+        self.database.save_voice_settings(
+            selected_settings["language"],
+            selected_settings["voice_id"],
+            float(selected_settings["rate"]),
+            float(selected_settings["pitch"]),
+            float(selected_settings["volume"]),
+            bool(selected_settings["auto_read"]),
+        )
+        self.voice_settings = self.database.get_voice_settings()
+        self.apply_chat_voice_settings()
+
+    def apply_chat_voice_settings(self):
+        settings = self.voice_settings.copy()
+        if self.chat_id is not None:
+            chat = self.database.get_chat(self.chat_id)
+            if chat is not None and chat["voice_id"]:
+                settings["voice_id"] = chat["voice_id"]
+                settings["language"] = chat["voice_language"]
+        self.apply_voice_settings(settings)
+
+    def open_persona_voice_settings(self):
+        if self.chat_id is None:
+            QMessageBox.information(
+                self,
+                "Voz da persona",
+                "Selecione uma conversa antes de escolher uma voz.",
+            )
+            return
+        if self.speech is None:
+            QMessageBox.warning(
+                self,
+                "Voz indisponível",
+                "Não há um mecanismo de voz instalado.",
+            )
+            return
+
+        chat = self.database.get_chat(self.chat_id)
+        if chat is None:
+            return
+        locales = self.speech.availableLocales()
+        if not locales:
+            QMessageBox.warning(
+                self,
+                "Vozes indisponíveis",
+                "O mecanismo de voz não encontrou idiomas instalados.",
+            )
+            return
+
+        self.stop_speech()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Voz da persona")
+        form = QFormLayout(dialog)
+        use_default = QCheckBox("Usar a voz padrão")
+        use_default.setChecked(not bool(chat["voice_id"]))
+        form.addRow(use_default)
+
+        language_combo = QComboBox()
+        for locale in sorted(
+            locales,
+            key=lambda available: (
+                available.nativeLanguageName().casefold(),
+                available.name(),
+            ),
+        ):
+            language_name = locale.nativeLanguageName() or locale.name()
+            language_combo.addItem(
+                f"{language_name} ({locale.name()})",
+                locale.name(),
+            )
+        selected_language = chat["voice_language"] or self.voice_settings["language"]
+        language_index = language_combo.findData(selected_language)
+        if language_index < 0:
+            language_index = language_combo.findData("pt_BR")
+        language_combo.setCurrentIndex(max(0, language_index))
+        form.addRow("Idioma", language_combo)
+
+        voice_combo = QComboBox()
+        selected_voice_id = chat["voice_id"]
+
+        def populate_persona_voices():
+            language = language_combo.currentData()
+            locale = next(
+                (available for available in locales if available.name() == language),
+                None,
+            )
+            if locale is None:
+                return
+            self.speech.setLocale(locale)
+            voice_combo.clear()
+            for voice in self.speech.availableVoices():
+                voice_combo.addItem(voice.name(), self.voice_identifier(voice))
+            voice_index = voice_combo.findData(selected_voice_id)
+            if voice_index < 0:
+                voice_index = voice_combo.findData(
+                    self.voice_identifier(self.speech.voice())
+                )
+            if voice_index >= 0:
+                voice_combo.setCurrentIndex(voice_index)
+
+        populate_persona_voices()
+        language_combo.currentIndexChanged.connect(populate_persona_voices)
+        use_default.toggled.connect(language_combo.setDisabled)
+        use_default.toggled.connect(voice_combo.setDisabled)
+        language_combo.setDisabled(use_default.isChecked())
+        voice_combo.setDisabled(use_default.isChecked())
+        form.addRow("Voz", voice_combo)
+
+        def preview_persona_voice():
+            if use_default.isChecked():
+                self.apply_voice_settings()
+            else:
+                selected_id = voice_combo.currentData() or ""
+                language, _, voice_id = selected_id.partition("::")
+                self.apply_voice_settings(
+                    {
+                        **self.voice_settings,
+                        "language": language,
+                        "voice_id": selected_id if voice_id else "",
+                    }
+                )
+            self.speech.say("Olá! Esta é a voz desta persona.")
+
+        preview_button = QPushButton("Testar voz")
+        preview_button.clicked.connect(preview_persona_voice)
+        form.addRow(preview_button)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            if use_default.isChecked():
+                language, voice_id = "", ""
+            else:
+                selected_id = voice_combo.currentData() or ""
+                language, separator, voice_name = selected_id.partition("::")
+                if not separator or not voice_name:
+                    QMessageBox.warning(
+                        self,
+                        "Voz inválida",
+                        "Escolha uma voz instalada ou use a voz padrão.",
+                    )
+                    self.apply_chat_voice_settings()
+                    return
+                voice_id = selected_id
+            self.database.set_chat_voice(self.chat_id, language, voice_id)
+            self.persona_voice_id = voice_id
+            self.persona_voice_language = language
+            self.update_persona_voice_button()
+
+        self.stop_speech()
+        self.apply_chat_voice_settings()
+
+    def update_persona_voice_button(self):
+        if self.persona_voice_id:
+            voice_name = self.persona_voice_id.partition("::")[2]
+            self.persona_voice_button.setText(f"Voz da persona: {voice_name}")
+        else:
+            self.persona_voice_button.setText("Voz da persona: padrão")
+
     def save_persona(self):
         if self.chat_id is None:
             return
         title = self.title_edit.text().strip() or "Novo chat"
+        self.block_repetitive_thinking = (
+            self.block_repetitive_thinking_checkbox.isChecked()
+        )
         self.database.update_chat(
             self.chat_id,
             title,
@@ -678,7 +1366,12 @@ class MainWindow(QMainWindow):
             self.temperature_edit.value(),
             self.icon_path,
             self.fast_mode,
+            self.block_repetitive_thinking,
+            self.is_favorite,
+            self.persona_voice_language,
+            self.persona_voice_id,
         )
+        self.title_edit.setText(title)
         self.load_chats()
 
     def choose_icon(self):
@@ -783,6 +1476,69 @@ class MainWindow(QMainWindow):
             return
         self.status_label.setText(f"Conversa exportada: {path}")
 
+    def export_full_backup(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar backup completo",
+            "openpersona-backup.json",
+            "Backup OPENpersona (*.json)",
+        )
+        if not path:
+            return
+        if Path(path).suffix.lower() != ".json":
+            path += ".json"
+        try:
+            backup = create_backup(self.database)
+            Path(path).write_text(
+                json.dumps(backup, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(
+                self,
+                "Falha ao exportar backup",
+                f"Não foi possível criar o backup: {exc}",
+            )
+            return
+        self.status_label.setText(f"Backup exportado: {path}")
+
+    def import_full_backup(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importar backup completo",
+            "",
+            "Backup OPENpersona (*.json)",
+        )
+        if not path:
+            return
+        try:
+            backup = json.loads(Path(path).read_text(encoding="utf-8"))
+            imported_count = import_backup(
+                self.database,
+                backup,
+                self.attachments_dir,
+            )
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            ValueError,
+            sqlite3.Error,
+        ) as exc:
+            QMessageBox.warning(
+                self,
+                "Falha ao importar backup",
+                f"Não foi possível importar o backup: {exc}",
+            )
+            return
+        self.chat_search.clear()
+        self.load_chats()
+        QMessageBox.information(
+            self,
+            "Backup importado",
+            f"{imported_count} conversa(s) importada(s).",
+        )
+
     def copy_last_response(self):
         if self.chat_id is None:
             return
@@ -797,36 +1553,92 @@ class MainWindow(QMainWindow):
         QApplication.clipboard().setText(answer)
         self.status_label.setText("Última resposta copiada.")
 
+    def speak_last_response(self):
+        if self.chat_id is None:
+            QMessageBox.information(self, "Ouvir resposta", "Selecione uma conversa.")
+            return
+        if self.speech is None:
+            QMessageBox.warning(
+                self,
+                "Voz indisponível",
+                "Não há um mecanismo de voz instalado. Instale e configure "
+                "o Speech Dispatcher com uma voz em português.",
+            )
+            return
+
+        messages = self.database.list_messages(self.chat_id)
+        answer = next(
+            (
+                message["content"]
+                for message in reversed(messages)
+                if message["role"] == "assistant" and message["content"].strip()
+            ),
+            None,
+        )
+        if answer is None:
+            QMessageBox.information(
+                self,
+                "Ouvir resposta",
+                "Ainda não há uma resposta para ouvir.",
+            )
+            return
+
+        self.apply_chat_voice_settings()
+        self.speech.stop()
+        self.speech.say(answer)
+
+    def stop_speech(self):
+        if self.speech is not None:
+            self.speech.stop()
+
+    def on_speech_state_changed(self, state):
+        self.stop_speech_button.setEnabled(
+            state
+            in {
+                QTextToSpeech.State.Speaking,
+                QTextToSpeech.State.Synthesizing,
+            }
+        )
+        if self.simple_mode:
+            self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
+        if state == QTextToSpeech.State.Error and self.speech is not None:
+            QMessageBox.warning(
+                self,
+                "Falha na leitura",
+                f"Não foi possível reproduzir a resposta: "
+                f"{self.speech.errorReason()}",
+            )
+
+    def speak_text(self, text: str):
+        if self.speech is None or not text.strip():
+            return
+        self.apply_chat_voice_settings()
+        self.speech.stop()
+        self.speech.say(text)
+
     def regenerate_response(self):
         if self.chat_id is None or self.worker_thread is not None:
             return
         messages = self.database.list_messages(self.chat_id)
+        preceding = messages
+        replacing_id = None
         if messages and messages[-1]["role"] == "assistant":
-            self.database.delete_last_assistant_message(self.chat_id)
-            self.messages_edit.clear()
-            messages = self.database.list_messages(self.chat_id)
-            latest_thinking = ""
-            for message in messages:
-                self.append_message(
-                    message["role"],
-                    message["content"],
-                    json.loads(message["image_paths"]),
-                    bool(message["interrupted"]),
-                )
-                if message["role"] == "assistant" and message["thinking"]:
-                    latest_thinking = message["thinking"]
-            self.show_saved_thinking(latest_thinking)
-        if not messages or messages[-1]["role"] != "user":
+            preceding = messages[:-1]
+            replacing_id = messages[-1]["id"]
+        if not preceding or preceding[-1]["role"] != "user":
             QMessageBox.information(
                 self,
                 "Regenerar resposta",
                 "Não há uma mensagem recente do usuário para responder novamente.",
             )
             return
-        self.request_response()
+        self.request_response(regenerating_message_id=replacing_id)
 
     def delete_chat(self):
         if self.chat_id is None:
+            return
+        if self.chat_id == self.generating_chat_id:
+            self.status_label.setText("Pare a geração antes de excluir esta conversa.")
             return
         answer = QMessageBox.question(
             self,
@@ -851,17 +1663,84 @@ class MainWindow(QMainWindow):
         content: str,
         image_paths: list[str] | None = None,
         interrupted: bool = False,
+        *,
+        message_id: int | None = None,
+        can_regenerate: bool = False,
     ):
+        start = self.messages_edit.document().characterCount() - 1
         label = "Você" if role == "user" else "IA"
         if role == "assistant" and interrupted:
             label = "IA (geração interrompida)"
         self.messages_edit.append(f"<b>{label}:</b>")
-        self.messages_edit.append(html.escape(content).replace("\n", "<br>"))
+        if role == "assistant" and content:
+            markdown = QTextDocument()
+            markdown.setMarkdown(content, MARKDOWN_FEATURES)
+            first_block_format = markdown.begin().blockFormat()
+            first_block_format.clearProperty(QTextFormat.Property.ObjectIndex)
+            cursor = QTextCursor(self.messages_edit.document())
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            cursor.insertBlock(first_block_format, QTextCharFormat())
+            cursor.insertFragment(QTextDocumentFragment(markdown))
+        else:
+            self.messages_edit.append(html.escape(content).replace("\n", "<br>"))
         for path in image_paths or []:
             self.messages_edit.append(
                 f"<i>[Imagem anexada: {html.escape(attachment_display_name(path))}]</i>"
             )
+        if role == "assistant" and message_id is not None:
+            actions = []
+            if content:
+                actions.extend((("copy", "Copiar"), ("speak", "Ouvir")))
+                if self.code_from_markdown(markdown):
+                    actions.append(("code", "Copiar código"))
+            if can_regenerate:
+                actions.append(("regenerate", "Regenerar resposta"))
+            if actions:
+                self.messages_edit.append(" &nbsp; ".join(
+                    f'<a href="chat-action://{self.message_action_token}/{action}/{message_id}">{label}</a>'
+                    for action, label in actions
+                ))
         self.messages_edit.append("")
+        if role == "assistant":
+            self.messages_edit.color_links(start)
+
+    @staticmethod
+    def code_from_markdown(document: QTextDocument) -> str:
+        lines = []
+        block = document.begin()
+        while block.isValid():
+            if block.blockFormat().hasProperty(QTextFormat.Property.BlockCodeFence):
+                lines.append(block.text())
+            elif lines and lines[-1] != "":
+                lines.append("")
+            block = block.next()
+        return "\n".join(lines).rstrip("\n")
+
+    def handle_message_action(self, url: QUrl):
+        if url.scheme() != "chat-action" or url.host() != self.message_action_token:
+            return
+        action, _, message_id = url.path().lstrip("/").partition("/")
+        if not message_id.isascii() or not message_id.isdigit() or self.chat_id is None:
+            return
+        messages = self.database.list_messages(self.chat_id)
+        message = next((row for row in messages if str(row["id"]) == message_id), None)
+        if message is None or message["role"] != "assistant":
+            return
+        if action == "regenerate" and message["id"] == messages[-1]["id"]:
+            self.regenerate_response()
+        elif action == "speak":
+            if self.speech is None:
+                self.status_label.setText("Nenhum mecanismo de voz está disponível. Confira Configurar voz.")
+            else:
+                self.speak_text(message["content"])
+        elif action == "copy":
+            QApplication.clipboard().setText(message["content"])
+            self.status_label.setText("Resposta copiada.")
+        elif action == "code":
+            document = QTextDocument()
+            document.setMarkdown(message["content"], MARKDOWN_FEATURES)
+            QApplication.clipboard().setText(self.code_from_markdown(document))
+            self.status_label.setText("Código copiado.")
 
     def send_message(self):
         if self.chat_id is None:
@@ -877,12 +1756,31 @@ class MainWindow(QMainWindow):
 
         image_paths = self.pending_images.copy()
         self.database.add_message(self.chat_id, "user", content, image_paths)
-        self.append_message("user", content, image_paths)
+        self.render_current_chat()
         self.input_edit.clear()
         self.clear_pending_images()
         self.request_response()
 
-    def request_response(self):
+    def continue_response(self):
+        if self.chat_id is None or self.worker_thread is not None:
+            return
+        messages = self.database.list_messages(self.chat_id)
+        if (
+            not messages
+            or messages[-1]["role"] != "assistant"
+            or not messages[-1]["interrupted"]
+        ):
+            self.status_label.setText("Não há resposta interrompida para continuar.")
+            self.refresh_continue_button()
+            return
+        self.request_response(continuing_message_id=messages[-1]["id"])
+
+    def request_response(
+        self,
+        continuing_message_id: int | None = None,
+        *,
+        regenerating_message_id: int | None = None,
+    ):
         if self.chat_id is None or self.worker_thread is not None:
             return
         chat_id = self.chat_id
@@ -896,7 +1794,15 @@ class MainWindow(QMainWindow):
             system_prompt += f"\n\nInstruções da persona:\n{persona_prompt}"
         messages.append({"role": "system", "content": system_prompt})
         try:
-            for message in self.database.list_messages(chat_id):
+            stored_messages = self.database.list_messages(chat_id)
+            has_partial_answer = False
+            for message in stored_messages:
+                if message["id"] == regenerating_message_id:
+                    continue
+                if message["role"] == "assistant" and not message["content"].strip():
+                    continue
+                if message["id"] == continuing_message_id:
+                    has_partial_answer = True
                 request_message = {
                     "role": message["role"],
                     "content": message["content"],
@@ -908,6 +1814,16 @@ class MainWindow(QMainWindow):
                         for path in image_paths
                     ]
                 messages.append(request_message)
+            if has_partial_answer:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Continue sua resposta anterior exatamente de onde parou. "
+                            "Não repita o conteúdo que já escreveu."
+                        ),
+                    }
+                )
         except (OSError, ValueError) as exc:
             QMessageBox.warning(
                 self,
@@ -916,6 +1832,8 @@ class MainWindow(QMainWindow):
             )
             return
 
+        self.continuing_message_id = continuing_message_id
+        self.regenerating_message_id = regenerating_message_id
         self.worker_thread = QThread()
         self.worker = ChatWorker(
             self.ollama,
@@ -923,16 +1841,23 @@ class MainWindow(QMainWindow):
             messages,
             self.temperature_edit.value(),
             self.fast_mode,
+            self.block_repetitive_thinking,
         )
         self.worker.moveToThread(self.worker_thread)
         self.worker_thread.finished.connect(self.worker.deleteLater)
         self.worker_thread.started.connect(self.worker.run)
         self.worker.chunk_received.connect(self.receive_chunk)
         self.worker.thinking_received.connect(self.receive_thinking)
+        self.worker.retrying_without_thinking.connect(self.show_thinking_retry)
         self.worker.finished.connect(self.finish_response)
         self.worker.cancelled.connect(self.finish_cancelled)
         self.worker.failed.connect(self.fail_response)
-        self.messages_edit.append("<b>IA:</b>")
+        label = "IA"
+        if continuing_message_id is not None:
+            label = "IA (continuação)"
+        elif regenerating_message_id is not None:
+            label = "IA (nova tentativa)"
+        self.messages_edit.append(f"<b>{label}:</b>")
         self.thinking_edit.clear()
         self.thinking_toggle.setChecked(False)
         self.thinking_toggle.setEnabled(True)
@@ -942,6 +1867,7 @@ class MainWindow(QMainWindow):
         self.abort_button.setEnabled(True)
         self.abort_button.show()
         self.generating_chat_id = chat_id
+        self.refresh_continue_button()
         self.worker_thread.start()
 
     def abort_generation(self):
@@ -972,33 +1898,106 @@ class MainWindow(QMainWindow):
         self.thinking_edit.setTextCursor(cursor)
         self.thinking_edit.ensureCursorVisible()
 
-    def finish_response(self, answer: str, thinking: str):
-        chat_id = self.generating_chat_id
-        if answer or thinking:
-            if chat_id is not None:
+    def show_thinking_retry(self, reason: str):
+        if self.generating_chat_id != self.chat_id:
+            return
+        self.thinking_edit.clear()
+        self.thinking_toggle.setChecked(False)
+        self.thinking_toggle.setText("Nova tentativa")
+        status = {
+            "repetition": "O pensamento entrou em repetição.",
+            "thinking_limit": "O pensamento atingiu o limite.",
+            "no_answer": "O pensamento terminou sem resposta.",
+        }
+        self.status_label.setText(f"{status[reason]} Tentando uma resposta direta…")
+
+    def save_response(
+        self,
+        chat_id: int,
+        answer: str,
+        thinking: str,
+        interrupted: bool,
+    ) -> str:
+        if self.regenerating_message_id is not None:
+            if answer.strip() and not interrupted:
+                self.database.update_message(
+                    self.regenerating_message_id, answer, thinking, interrupted=False,
+                )
+            return answer
+        if self.continuing_message_id is None:
+            if answer or thinking:
                 self.database.add_message(
                     chat_id,
                     "assistant",
                     answer,
                     thinking=thinking,
+                    interrupted=interrupted,
                 )
-            if chat_id == self.chat_id:
-                if answer:
-                    self.messages_edit.append("")
-                self.thinking_toggle.setText(
-                    "Ver pensamento do modelo"
-                    if thinking
-                    else "Este modelo não forneceu pensamento"
-                )
-                self.thinking_toggle.setEnabled(bool(thinking))
+            return answer
+
+        message = next(
+            (
+                message
+                for message in self.database.list_messages(chat_id)
+                if message["id"] == self.continuing_message_id
+            ),
+            None,
+        )
+        if message is None:
+            raise RuntimeError("A resposta interrompida não existe mais.")
+        previous_answer = message["content"]
+        separator = (
+            "\n"
+            if previous_answer
+            and answer
+            and not previous_answer.endswith(("\n", " "))
+            and not answer.startswith((" ", "\n"))
+            else ""
+        )
+        combined_answer = previous_answer + separator + answer
+        previous_thinking = message["thinking"]
+        combined_thinking = previous_thinking
+        if thinking:
+            if combined_thinking and not combined_thinking.endswith("\n"):
+                combined_thinking += "\n"
+            combined_thinking += thinking
+        updated = self.database.update_message(
+            self.continuing_message_id,
+            combined_answer,
+            combined_thinking,
+            interrupted,
+        )
+        if not updated:
+            raise RuntimeError("Não foi possível atualizar a resposta interrompida.")
+        return combined_answer
+
+    def finish_response(self, answer: str, thinking: str):
+        chat_id = self.generating_chat_id
+        continuing = self.continuing_message_id is not None
+        has_answer = bool(answer.strip())
+        complete_answer = answer
+        if chat_id is not None and (answer or thinking or continuing):
+            complete_answer = self.save_response(
+                chat_id,
+                answer,
+                thinking,
+                interrupted=not has_answer,
+            )
             self.status_label.setText("")
-        if not answer:
+        if chat_id == self.chat_id and chat_id is not None:
+            self.render_current_chat(keep_thinking_open=True)
+        if (
+            has_answer
+            and chat_id == self.chat_id
+            and self.voice_settings["auto_read"] == "1"
+        ):
+            self.speak_text(complete_answer)
+        if not has_answer:
             self.status_label.setText("O modelo terminou sem retornar texto.")
             if thinking:
                 details = (
                     "O modelo mostrou o pensamento, mas não produziu a resposta final. "
-                    "A mensagem foi mantida; selecione qwen3-vl:4b e clique em "
-                    "Regenerar resposta para tentar novamente."
+                    "Você pode ativar Resposta direta e clicar em Regenerar resposta."
                 )
             else:
                 details = "O modelo nao retornou texto."
@@ -1007,40 +2006,23 @@ class MainWindow(QMainWindow):
 
     def finish_cancelled(self, answer: str, thinking: str, reason: str):
         chat_id = self.generating_chat_id
-        if chat_id is not None and (answer or thinking):
-            self.database.add_message(
-                chat_id,
-                "assistant",
-                answer,
-                thinking=thinking,
-                interrupted=True,
-            )
-        if chat_id == self.chat_id:
-            cursor = self.messages_edit.textCursor()
-            cursor.movePosition(cursor.MoveOperation.End)
-            if reason == "repetition":
-                cursor.insertText("\n[interrompida: pensamento repetitivo detectado]")
-            else:
-                cursor.insertText("\n[geração interrompida]")
-            self.messages_edit.setTextCursor(cursor)
-            self.thinking_toggle.setText(
-                "Pensamento repetitivo detectado"
-                if reason == "repetition"
-                else "Pensamento parcial (geração interrompida)"
-                if thinking
-                else "Pensamento não disponível"
-            )
-            self.thinking_toggle.setEnabled(bool(thinking))
-        if reason == "repetition":
-            self.status_label.setText(
-                "Parei a geração porque o pensamento entrou em repetição."
-            )
-        else:
-            self.status_label.setText("Geração interrompida.")
+        continuing = self.continuing_message_id is not None
+        if chat_id is not None and (answer or thinking or continuing):
+            self.save_response(chat_id, answer, thinking, interrupted=True)
+        if chat_id == self.chat_id and chat_id is not None:
+            self.render_current_chat(keep_thinking_open=True)
+        status = {
+            "repetition": "A geração parou porque o pensamento entrou em repetição.",
+            "thinking_limit": "A geração parou porque o pensamento atingiu o limite.",
+            "no_answer": "O modelo terminou sem responder. Você pode regenerar ou escolher outro modelo.",
+        }
+        self.status_label.setText(status.get(reason, "Geração interrompida."))
         self.cleanup_worker()
 
     def fail_response(self, message: str):
-        if self.generating_chat_id == self.chat_id:
+        if self.regenerating_message_id is not None and self.generating_chat_id == self.chat_id:
+            self.render_current_chat()
+        elif self.generating_chat_id == self.chat_id:
             has_partial_thinking = bool(self.thinking_edit.toPlainText())
             self.thinking_toggle.setText(
                 "Pensamento parcial (geração interrompida)"
@@ -1059,19 +2041,31 @@ class MainWindow(QMainWindow):
         self.worker_thread = None
         self.worker = None
         self.generating_chat_id = None
+        self.continuing_message_id = None
+        self.regenerating_message_id = None
         self.send_button.setEnabled(True)
         self.abort_button.setEnabled(False)
         self.abort_button.hide()
+        self.refresh_continue_button()
 
     def closeEvent(self, event):
+        self.stop_speech()
         self.cleanup_worker()
         self.database.close()
         event.accept()
 
 
 def main():
-    app = QApplication(sys.argv)
-    window = MainWindow()
+    parser = argparse.ArgumentParser(description="OPENpersona.ia")
+    parser.add_argument(
+        "--chat-id",
+        type=int,
+        help="Abrir diretamente uma conversa existente.",
+    )
+    args, qt_args = parser.parse_known_args()
+
+    app = QApplication([sys.argv[0], *qt_args])
+    window = MainWindow(initial_chat_id=args.chat_id)
     window.show()
     sys.exit(app.exec())
 
