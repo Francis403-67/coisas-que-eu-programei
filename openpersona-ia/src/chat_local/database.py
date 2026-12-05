@@ -8,6 +8,27 @@ DEFAULT_APPEARANCE_SETTINGS = {
     "accent_color": "#4f46e5",
     "font_size": "14",
     "background_image": "",
+    "font_family": "",
+    "density": "comfortable",
+    "sidebar_position": "left",
+    "background_mode": "stretch",
+    "background_opacity": "100",
+}
+
+APPEARANCE_OPTIONS = {
+    "theme": ("system", "light", "dark", "midnight", "sepia", "forest"),
+    "density": ("compact", "comfortable", "spacious"),
+    "sidebar_position": ("left", "right"),
+    "background_mode": ("stretch", "contain", "cover"),
+}
+
+DEFAULT_VOICE_SETTINGS = {
+    "language": "pt_BR",
+    "voice_id": "",
+    "rate": "0",
+    "pitch": "0",
+    "volume": "1",
+    "auto_read": "0",
 }
 
 
@@ -34,6 +55,10 @@ class Database:
                 temperature REAL NOT NULL DEFAULT 0.7,
                 icon_path TEXT NOT NULL DEFAULT '',
                 fast_mode INTEGER NOT NULL DEFAULT 0,
+                block_repetitive_thinking INTEGER NOT NULL DEFAULT 1,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                voice_language TEXT NOT NULL DEFAULT '',
+                voice_id TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -54,6 +79,12 @@ class Database:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS persona_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                settings TEXT NOT NULL
+            );
             """
         )
         columns = {
@@ -67,6 +98,24 @@ class Database:
         if "fast_mode" not in columns:
             self.connection.execute(
                 "ALTER TABLE chats ADD COLUMN fast_mode INTEGER NOT NULL DEFAULT 0"
+            )
+        if "block_repetitive_thinking" not in columns:
+            self.connection.execute(
+                "ALTER TABLE chats "
+                "ADD COLUMN block_repetitive_thinking INTEGER NOT NULL DEFAULT 1"
+            )
+        if "is_favorite" not in columns:
+            self.connection.execute(
+                "ALTER TABLE chats ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0"
+            )
+        if "voice_language" not in columns:
+            self.connection.execute(
+                "ALTER TABLE chats "
+                "ADD COLUMN voice_language TEXT NOT NULL DEFAULT ''"
+            )
+        if "voice_id" not in columns:
+            self.connection.execute(
+                "ALTER TABLE chats ADD COLUMN voice_id TEXT NOT NULL DEFAULT ''"
             )
         message_columns = {
             row["name"]
@@ -88,20 +137,21 @@ class Database:
 
     def get_appearance_settings(self) -> dict[str, str]:
         settings = DEFAULT_APPEARANCE_SETTINGS.copy()
+        placeholders = ", ".join("?" for _ in settings)
         rows = self.connection.execute(
-            """
-            SELECT key, value FROM settings
-            WHERE key IN ('theme', 'accent_color', 'font_size', 'background_image')
-            """
+            f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+            tuple(settings),
         )
         settings.update({row["key"]: row["value"] for row in rows})
-        if settings["theme"] not in {"system", "light", "dark"}:
-            settings["theme"] = DEFAULT_APPEARANCE_SETTINGS["theme"]
-        try:
-            font_size = int(settings["font_size"])
-        except ValueError:
-            font_size = int(DEFAULT_APPEARANCE_SETTINGS["font_size"])
-        settings["font_size"] = str(min(24, max(10, font_size)))
+        for key, options in APPEARANCE_OPTIONS.items():
+            if settings[key] not in options:
+                settings[key] = DEFAULT_APPEARANCE_SETTINGS[key]
+        for key, minimum, maximum in (("font_size", 10, 24), ("background_opacity", 0, 100)):
+            try:
+                value = int(settings[key])
+            except ValueError:
+                value = int(DEFAULT_APPEARANCE_SETTINGS[key])
+            settings[key] = str(min(maximum, max(minimum, value)))
         return settings
 
     def save_appearance_settings(
@@ -110,22 +160,142 @@ class Database:
         accent_color: str,
         font_size: int,
         background_image: str,
+        *,
+        font_family: str = "",
+        density: str = "comfortable",
+        sidebar_position: str = "left",
+        background_mode: str = "stretch",
+        background_opacity: int = 100,
     ):
-        if theme not in {"system", "light", "dark"}:
-            raise ValueError(f"Tema desconhecido: {theme}")
         if not 10 <= font_size <= 24:
             raise ValueError("O tamanho da fonte deve estar entre 10 e 24.")
+        if not 0 <= background_opacity <= 100:
+            raise ValueError("A opacidade do fundo deve estar entre 0 e 100.")
         values = {
             "theme": theme,
             "accent_color": accent_color,
             "font_size": str(font_size),
             "background_image": background_image,
+            "font_family": font_family,
+            "density": density,
+            "sidebar_position": sidebar_position,
+            "background_mode": background_mode,
+            "background_opacity": str(background_opacity),
+        }
+        for key, options in APPEARANCE_OPTIONS.items():
+            if values[key] not in options:
+                raise ValueError(f"Opção de aparência inválida ({key}): {values[key]}")
+        with self.connection:
+            self.connection.executemany(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                values.items(),
+            )
+
+    def get_simple_mode(self) -> bool:
+        row = self.connection.execute(
+            "SELECT value FROM settings WHERE key = 'simple_mode'"
+        ).fetchone()
+        return row is not None and row["value"] == "1"
+
+    def save_simple_mode(self, enabled: bool):
+        self.connection.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('simple_mode', ?)",
+            ("1" if enabled else "0",),
+        )
+        self.connection.commit()
+
+    def get_voice_settings(self) -> dict[str, str]:
+        settings = DEFAULT_VOICE_SETTINGS.copy()
+        rows = self.connection.execute(
+            """
+            SELECT key, value FROM settings
+            WHERE key IN (
+                'voice_language', 'voice_id', 'voice_rate',
+                'voice_pitch', 'voice_volume', 'voice_auto_read'
+            )
+            """
+        )
+        stored_settings = {row["key"]: row["value"] for row in rows}
+        settings["language"] = stored_settings.get(
+            "voice_language",
+            settings["language"],
+        )
+        settings["voice_id"] = stored_settings.get("voice_id", "")
+        settings["auto_read"] = stored_settings.get("voice_auto_read", "0")
+        for setting_name, stored_name, minimum, maximum in (
+            ("rate", "voice_rate", -1.0, 1.0),
+            ("pitch", "voice_pitch", -1.0, 1.0),
+            ("volume", "voice_volume", 0.0, 1.0),
+        ):
+            try:
+                value = float(stored_settings.get(stored_name, settings[setting_name]))
+            except ValueError:
+                value = float(DEFAULT_VOICE_SETTINGS[setting_name])
+            settings[setting_name] = str(min(maximum, max(minimum, value)))
+        return settings
+
+    def save_voice_settings(
+        self,
+        language: str,
+        voice_id: str,
+        rate: float,
+        pitch: float,
+        volume: float,
+        auto_read: bool = False,
+    ):
+        if not language.strip():
+            raise ValueError("O idioma da voz não pode ficar vazio.")
+        if not -1 <= rate <= 1:
+            raise ValueError("A velocidade da voz deve estar entre -1 e 1.")
+        if not -1 <= pitch <= 1:
+            raise ValueError("O tom da voz deve estar entre -1 e 1.")
+        if not 0 <= volume <= 1:
+            raise ValueError("O volume da voz deve estar entre 0 e 1.")
+        values = {
+            "voice_language": language,
+            "voice_id": voice_id,
+            "voice_rate": str(rate),
+            "voice_pitch": str(pitch),
+            "voice_volume": str(volume),
+            "voice_auto_read": "1" if auto_read else "0",
         }
         self.connection.executemany(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
             values.items(),
         )
         self.connection.commit()
+
+    def list_persona_templates(self) -> list[dict]:
+        rows = self.connection.execute(
+            "SELECT id, name, settings FROM persona_templates ORDER BY name COLLATE NOCASE, id"
+        )
+        return [
+            {"id": row["id"], "name": row["name"], "settings": json.loads(row["settings"])}
+            for row in rows
+        ]
+
+    def save_persona_template(
+        self, name: str, settings: dict, template_id: int | None = None,
+    ) -> int:
+        encoded = json.dumps(settings, ensure_ascii=False)
+        with self.connection:
+            if template_id is None:
+                cursor = self.connection.execute(
+                    "INSERT INTO persona_templates (name, settings) VALUES (?, ?)",
+                    (name, encoded),
+                )
+                return int(cursor.lastrowid)
+            self.connection.execute(
+                "UPDATE persona_templates SET name = ?, settings = ? WHERE id = ?",
+                (name, encoded, template_id),
+            )
+        return template_id
+
+    def delete_persona_template(self, template_id: int):
+        with self.connection:
+            self.connection.execute(
+                "DELETE FROM persona_templates WHERE id = ?", (template_id,),
+            )
 
     def create_chat(
         self,
@@ -135,15 +305,31 @@ class Database:
         temperature: float = 0.7,
         icon_path: str = "",
         fast_mode: bool = False,
+        block_repetitive_thinking: bool = True,
+        is_favorite: bool = False,
+        voice_language: str = "",
+        voice_id: str = "",
     ) -> int:
         cursor = self.connection.execute(
             """
             INSERT INTO chats (
-                title, model, system_prompt, temperature, icon_path, fast_mode
+                title, model, system_prompt, temperature, icon_path, fast_mode,
+                block_repetitive_thinking, is_favorite, voice_language, voice_id
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (title, model, system_prompt, temperature, icon_path, fast_mode),
+            (
+                title,
+                model,
+                system_prompt,
+                temperature,
+                icon_path,
+                fast_mode,
+                block_repetitive_thinking,
+                is_favorite,
+                voice_language,
+                voice_id,
+            ),
         )
         self.connection.commit()
         return int(cursor.lastrowid)
@@ -151,7 +337,7 @@ class Database:
     def list_chats(self) -> list[sqlite3.Row]:
         return list(
             self.connection.execute(
-                "SELECT * FROM chats ORDER BY updated_at DESC, id DESC"
+                "SELECT * FROM chats ORDER BY is_favorite DESC, updated_at DESC, id DESC"
             )
         )
 
@@ -169,21 +355,81 @@ class Database:
         temperature: float,
         icon_path: str = "",
         fast_mode: bool = False,
+        block_repetitive_thinking: bool = True,
+        is_favorite: bool = False,
+        voice_language: str = "",
+        voice_id: str = "",
     ):
         self.connection.execute(
             """
             UPDATE chats
             SET title = ?, model = ?, system_prompt = ?, temperature = ?, icon_path = ?,
                 fast_mode = ?,
+                block_repetitive_thinking = ?,
+                is_favorite = ?,
+                voice_language = ?,
+                voice_id = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
-            (title, model, system_prompt, temperature, icon_path, fast_mode, chat_id),
+            (
+                title,
+                model,
+                system_prompt,
+                temperature,
+                icon_path,
+                fast_mode,
+                block_repetitive_thinking,
+                is_favorite,
+                voice_language,
+                voice_id,
+                chat_id,
+            ),
         )
         self.connection.commit()
 
     def delete_chat(self, chat_id: int):
         self.connection.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+        self.connection.commit()
+
+    def set_chat_fast_mode(self, chat_id: int, enabled: bool):
+        with self.connection:
+            self.connection.execute(
+                "UPDATE chats SET fast_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (enabled, chat_id),
+            )
+
+    def set_block_repetitive_thinking(self, chat_id: int, enabled: bool):
+        self.connection.execute(
+            """
+            UPDATE chats
+            SET block_repetitive_thinking = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (enabled, chat_id),
+        )
+        self.connection.commit()
+
+    def set_chat_favorite(self, chat_id: int, enabled: bool):
+        self.connection.execute(
+            """
+            UPDATE chats
+            SET is_favorite = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (enabled, chat_id),
+        )
+        self.connection.commit()
+
+    def set_chat_voice(self, chat_id: int, language: str, voice_id: str):
+        self.connection.execute(
+            """
+            UPDATE chats
+            SET voice_language = ?, voice_id = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (language, voice_id, chat_id),
+        )
         self.connection.commit()
 
     def add_message(
@@ -236,6 +482,75 @@ class Database:
         )
         self.connection.commit()
         return True
+
+    def update_message(
+        self,
+        message_id: int,
+        content: str,
+        thinking: str,
+        interrupted: bool,
+    ) -> bool:
+        cursor = self.connection.execute(
+            """
+            UPDATE messages
+            SET content = ?, thinking = ?, interrupted = ?
+            WHERE id = ?
+            """,
+            (content, thinking, interrupted, message_id),
+        )
+        self.connection.commit()
+        return cursor.rowcount > 0
+
+    def import_chats(self, chats: list[dict]) -> int:
+        with self.connection:
+            for chat in chats:
+                cursor = self.connection.execute(
+                    """
+                    INSERT INTO chats (
+                        title, model, system_prompt, temperature, icon_path,
+                        fast_mode, block_repetitive_thinking, is_favorite,
+                        voice_language, voice_id, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        chat["title"],
+                        chat["model"],
+                        chat["system_prompt"],
+                        chat["temperature"],
+                        chat["icon_path"],
+                        chat["fast_mode"],
+                        chat["block_repetitive_thinking"],
+                        chat["is_favorite"],
+                        chat["voice_language"],
+                        chat["voice_id"],
+                        chat["created_at"],
+                        chat["updated_at"],
+                    ),
+                )
+                chat_id = int(cursor.lastrowid)
+                self.connection.executemany(
+                    """
+                    INSERT INTO messages (
+                        chat_id, role, content, image_paths, thinking,
+                        interrupted, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            chat_id,
+                            message["role"],
+                            message["content"],
+                            json.dumps(message["image_paths"]),
+                            message["thinking"],
+                            message["interrupted"],
+                            message["created_at"],
+                        )
+                        for message in chat["messages"]
+                    ],
+                )
+        return len(chats)
 
     def list_messages(self, chat_id: int) -> list[sqlite3.Row]:
         return list(

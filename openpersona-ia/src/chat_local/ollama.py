@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from threading import Event, Lock
 from typing import Any
 from urllib import request
@@ -47,7 +47,9 @@ class OllamaClient:
         temperature: float = 0.7,
         cancel_event: Event | None = None,
         think: bool | None = None,
-    ) -> Iterator[tuple[str, str]]:
+    ) -> Generator[tuple[str, str], None, None]:
+        if cancel_event is not None and cancel_event.is_set():
+            return
         payload = {
             "model": model,
             "messages": messages,
