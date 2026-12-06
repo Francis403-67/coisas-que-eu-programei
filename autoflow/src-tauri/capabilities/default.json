@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Diálogos nativos da janela principal",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save"]
+}
