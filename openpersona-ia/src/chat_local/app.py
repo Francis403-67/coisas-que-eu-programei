@@ -409,9 +409,12 @@ class MainWindow(QMainWindow):
         appearance_button = QPushButton("Aparência")
         appearance_button.clicked.connect(self.open_appearance_settings)
         model_layout.addWidget(appearance_button)
-        chess_button = QPushButton("Xadrez")
-        chess_button.clicked.connect(self.open_chess)
-        model_layout.addWidget(chess_button)
+        games_button = QPushButton("Jogos")
+        games_menu = QMenu(games_button)
+        games_menu.addAction("Xadrez", self.open_chess)
+        games_menu.addAction("Estação em Dupla", self.open_coop_game)
+        games_button.setMenu(games_menu)
+        model_layout.addWidget(games_button)
         self.simple_mode_button = QPushButton("Modo simples")
         self.simple_mode_button.setCheckable(True)
         self.simple_mode_button.toggled.connect(self.set_simple_mode)
@@ -582,6 +585,21 @@ class MainWindow(QMainWindow):
             widget.setVisible(not self.simple_mode)
         if self.simple_mode:
             self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
+
+    def open_coop_game(self):
+        from chat_local.coop_game import CoopGameDialog
+
+        model = self.model_combo.currentText()
+        if not model:
+            QMessageBox.information(
+                self, "Estação em Dupla", "Selecione um modelo instalado para jogar.",
+            )
+            return
+        dialog = CoopGameDialog(self, self.ollama, model)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def open_chess(self):
         if self.chess_dialog is None:

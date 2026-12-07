@@ -138,6 +138,8 @@ class OllamaClient:
         temperature: float = 0.7,
         cancel_event: Event | None = None,
         think: bool | None = None,
+        *,
+        timeout: float = 300,
     ) -> Generator[tuple[str, str], None, None]:
         if cancel_event is not None and cancel_event.is_set():
             return
@@ -152,7 +154,7 @@ class OllamaClient:
         req = self._chat_request(payload)
 
         try:
-            response = request.urlopen(req, timeout=300)
+            response = request.urlopen(req, timeout=timeout)
             with self._response_lock:
                 self._active_response = response
             try:
