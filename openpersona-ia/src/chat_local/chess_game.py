@@ -1,4 +1,5 @@
 from collections import Counter
+from random import sample
 from threading import Thread
 
 from Chessnut import Game
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from chat_local.game_style import difficulty_selector, style_game
 from chat_local.i18n import tr
 from chat_local.ollama import OllamaClient, OllamaError
 
@@ -27,6 +29,42 @@ PIECE_NAMES = {
     "k": "Rei", "q": "Dama", "r": "Torre", "b": "Bispo", "n": "Cavalo", "p": "Peão",
 }
 PROMOTIONS = {"Dama": "q", "Torre": "r", "Bispo": "b", "Cavalo": "n"}
+PIECE_VALUES = {"p": 1, "n": 3, "b": 3, "r": 5, "q": 9}
+
+
+def material_score(game: Game, player: str) -> int:
+    score = 0
+    for index in range(64):
+        piece = game.board.get_piece(index)
+        value = PIECE_VALUES.get(piece.lower(), 0)
+        score += value if piece.isupper() == (player == "w") else -value
+    return score
+
+
+def model_candidates(fen: str, moves: tuple[str, ...], difficulty: str) -> tuple[str, ...]:
+    if difficulty == "easy":
+        return tuple(sample(moves, min(3, len(moves))))
+    if difficulty == "normal":
+        return moves
+
+    player = fen.split()[1]
+    scores = {}
+    for move in moves:
+        position = Game(fen)
+        position.apply_move(move)
+        replies = position.get_moves()
+        if not replies:
+            scores[move] = 100 if position.status == Game.CHECKMATE else 0
+            continue
+        reply_fen = position.get_fen()
+        scores_after_reply = []
+        for reply in replies:
+            response = Game(reply_fen, validate=False)
+            response.apply_move(reply)
+            scores_after_reply.append(material_score(response, player))
+        scores[move] = min(scores_after_reply)
+    best = max(scores.values())
+    return tuple(move for move in moves if scores[move] == best)
 
 
 class ChessMatch:
@@ -85,10 +123,10 @@ class ModelMoveSignals(QObject):
 
 def request_model_move(
     client: OllamaClient, signals: ModelMoveSignals,
-    model: str, fen: str, moves: tuple[str, ...],
+    model: str, fen: str, moves: tuple[str, ...], difficulty: str,
 ):
     try:
-        move = client.choose_chess_move(model, fen, moves)
+        move = client.choose_chess_move(model, fen, model_candidates(fen, moves, difficulty))
     except OllamaError as exc:
         signals.completed.emit("", tr(str(exc)))
     except Exception:
@@ -106,12 +144,14 @@ class ChessDialog(QDialog):
         self.signals.completed.connect(self.model_move_ready)
         self.match = ChessMatch()
         self.player = "w"
+        self.difficulty = "normal"
         self.selected = ""
         self.waiting = False
         self.turn_error = ""
 
         layout = QHBoxLayout(self)
         board = QGridLayout()
+        board.setAlignment(Qt.AlignmentFlag.AlignTop)
         board.setSpacing(0)
         self.ranks = []
         self.files = []
@@ -138,6 +178,7 @@ class ChessDialog(QDialog):
         layout.addLayout(board)
 
         side = QVBoxLayout()
+        style_game(self, side, "♞", "#edf3ed", "#ffffff", "#172d26", "#20634e", "#ffffff", "#91ab9e")
         options = QFormLayout()
         self.models = QComboBox()
         self.models.addItems(models)
@@ -149,8 +190,13 @@ class ChessDialog(QDialog):
         self.color.addItem(tr("Brancas"), "w")
         self.color.addItem(tr("Pretas"), "b")
         options.addRow(tr("Jogar de"), self.color)
+        self.difficulty_combo = difficulty_selector(
+            "Fácil oferece até três lances sorteados à IA. Difícil considera a resposta do adversário."
+        )
+        options.addRow(tr("Dificuldade"), self.difficulty_combo)
         side.addLayout(options)
         self.new_game = QPushButton(tr("Nova partida"))
+        self.new_game.setObjectName("primary")
         self.new_game.clicked.connect(self.reset_match)
         side.addWidget(self.new_game)
         self.status = QLabel()
@@ -171,6 +217,7 @@ class ChessDialog(QDialog):
             return
         self.match = ChessMatch()
         self.player = self.color.currentData()
+        self.difficulty = self.difficulty_combo.currentData()
         self.selected = ""
         self.turn_error = ""
         self.history.clear()
@@ -231,7 +278,8 @@ class ChessDialog(QDialog):
         self.refresh_board()
         Thread(
             target=request_model_move,
-            args=(self.client, self.signals, model, self.match.game.get_fen(), self.match.legal_moves),
+            args=(self.client, self.signals, model, self.match.game.get_fen(),
+                  self.match.legal_moves, self.difficulty),
             daemon=True,
         ).start()
 
@@ -254,7 +302,7 @@ class ChessDialog(QDialog):
             square = Game.i2xy(self.board_index(index))
             piece = game.board.get_piece(self.board_index(index))
             row, column = divmod(index, 8)
-            color = "#f3e6d0" if (row + column) % 2 == 0 else "#8fa295"
+            color = "#faf2dc" if (row + column) % 2 == 0 else "#83ac94"
             if square in (previous[:2], previous[2:4]):
                 color = "#dad086"
             if self.selected and square in destinations:
@@ -269,7 +317,7 @@ class ChessDialog(QDialog):
             cell.setEnabled(human_turn and not self.waiting)
             cell.setStyleSheet(
                 f"QToolButton {{ background: {color}; color: #202822; border: 2px solid {color}; padding: 0; }}"
-                " QToolButton:focus { border-color: #293c36; }"
+                " QToolButton:hover, QToolButton:focus { border-color: #293c36; }"
             )
         for index in range(8):
             self.ranks[index].setText(Game.i2xy(self.board_index(index * 8))[1])
@@ -290,5 +338,6 @@ class ChessDialog(QDialog):
         self.status.setText(status)
         self.new_game.setEnabled(not self.waiting and bool(model))
         self.color.setEnabled(not self.waiting)
+        self.difficulty_combo.setEnabled(not self.waiting)
         self.models.setEnabled(not self.waiting and self.models.count() > 0)
         self.retry.setVisible(not self.waiting and not human_turn and not outcome and bool(model))

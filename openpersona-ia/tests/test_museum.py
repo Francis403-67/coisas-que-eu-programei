@@ -53,3 +53,19 @@ def test_museum_cases_and_limits():
         assert case.clues in dialog.log.toPlainText()
     dialog.close()
     app.processEvents()
+
+
+def test_museum_difficulty_changes_question_budget_on_restart():
+    app = QApplication.instance() or QApplication([])
+    dialog = MuseumDialog(None, Witness(), "local")
+    try:
+        for difficulty, limit in (("easy", 7), ("hard", 3)):
+            dialog.difficulty_combo.setCurrentIndex(dialog.difficulty_combo.findData(difficulty))
+            dialog.restart.click()
+            for _ in range(limit):
+                ask(dialog)
+            assert len(dialog.history) == 2 * limit
+            assert not dialog.question.isEnabled()
+    finally:
+        dialog.close()
+        app.processEvents()

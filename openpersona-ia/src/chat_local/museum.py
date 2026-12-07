@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
+from chat_local.game_style import difficulty_selector, style_game
 from chat_local.i18n import tr
 from chat_local.ollama import OllamaError
 
@@ -28,7 +29,7 @@ CASES = (
     Case("A viagem impossível", "Bússola antiga", "Sala dos Mapas",
          "A peça de latão gasto tinha uma agulha que apontava para o norte. Nas paredes vi continentes e rotas marítimas desenhadas."),
 )
-LIMIT = 5
+QUESTION_LIMITS = {"easy": 7, "normal": 5, "hard": 3}
 INSTRUCTIONS = (
     "Match the visitor's latest question to the most relevant witness observation. "
     "For broad questions choose a relevant observation not yet shown. "
@@ -68,6 +69,7 @@ class MuseumDialog(QDialog):
         self.setWindowTitle(tr("Museu das Coisas Perdidas"))
         self.resize(575, 470)
         layout = QVBoxLayout(self)
+        style_game(self, layout, "⌕", "#f6efe2", "#fffdf7", "#37281f", "#93481f", "#ffffff", "#b9a384")
         header = QHBoxLayout()
         self.cases = QComboBox()
         self.cases.addItems([tr(case.title) for case in CASES])
@@ -75,7 +77,7 @@ class MuseumDialog(QDialog):
         header.addWidget(self.cases, 1)
         header.addWidget(self.restart)
         layout.addLayout(header)
-        intro = QLabel(tr("Descubra a peça desaparecida e a sala onde foi parar. Você tem cinco perguntas e um único palpite."))
+        intro = QLabel(tr("Descubra a peça desaparecida e a sala onde foi parar. Você tem um único palpite."))
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.log = QPlainTextEdit()
@@ -95,6 +97,10 @@ class MuseumDialog(QDialog):
         self.room = QComboBox()
         form.addRow(tr("Objeto"), self.item)
         form.addRow(tr("Sala"), self.room)
+        self.difficulty_combo = difficulty_selector(
+            "Limite de perguntas · Fácil 7, Normal 5, Difícil 3."
+        )
+        form.addRow(tr("Dificuldade"), self.difficulty_combo)
         layout.addLayout(form)
         self.guess = QPushButton(tr("Dar palpite"))
         layout.addWidget(self.guess)
@@ -108,6 +114,7 @@ class MuseumDialog(QDialog):
         self.question.textChanged.connect(self.refresh)
         self.question.returnPressed.connect(self.submit)
         self.ask.clicked.connect(self.submit)
+        self.guess.setObjectName("primary")
         self.guess.clicked.connect(self.solve)
         self.start()
         self.item.currentIndexChanged.connect(self.refresh)
@@ -115,6 +122,7 @@ class MuseumDialog(QDialog):
 
     def start(self):
         self.case = CASES[self.cases.currentIndex()]
+        self.question_limit = QUESTION_LIMITS[self.difficulty_combo.currentData()]
         self.history = []
         self.finished_case = False
         self.question.clear()
@@ -135,10 +143,11 @@ class MuseumDialog(QDialog):
     def refresh(self):
         idle = self.request is None
         playing = idle and not self.finished_case
-        remaining = LIMIT - len(self.history) // 2
+        remaining = self.question_limit - len(self.history) // 2
         self.count.setText(tr("Perguntas restantes · {n}").format(n=remaining))
         self.cases.setEnabled(idle and (not self.history or self.finished_case))
         self.restart.setEnabled(idle)
+        self.difficulty_combo.setEnabled(idle)
         self.question.setEnabled(playing and remaining > 0)
         self.ask.setEnabled(self.question.isEnabled() and bool(self.question.text().strip()))
         self.item.setEnabled(playing)
@@ -181,7 +190,7 @@ class MuseumDialog(QDialog):
             self.history.extend([question, {"role": "assistant", "content": reply}])
             self.log.appendPlainText(f"\n{tr('Você')} · {question['content']}\n{tr('Testemunha')} · {reply}")
             self.question.clear()
-            if len(self.history) == LIMIT * 2:
+            if len(self.history) == self.question_limit * 2:
                 self.status.setText(tr("Agora escolha o objeto e a sala."))
         else:
             self.status.setText(tr("Sem resposta. Confira o Ollama e tente novamente. Você manteve a pergunta."))

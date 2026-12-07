@@ -52,7 +52,7 @@ Sala dos Mapas|Map Room|地図の間
 Uma chave dava corda à peça de madeira. Ao abrir a tampa, ouvi uma canção. Na sala, dezenas de pêndulos marcavam as horas.|A key wound up the wooden object. When I opened the lid, I heard a tune. Dozens of pendulums marked the hours around me.|木製の品は鍵でぜんまいを巻く仕組みでした。ふたを開けると曲が流れ、部屋では何十もの振り子が時を刻んでいました。
 A luz atravessava as facetas da peça e tingia a parede da cor do céu. Ao redor havia rochas e geodos etiquetados.|Light passed through the facets and painted the wall the color of the sky. Labeled rocks and geodes surrounded me.|光がいくつもの面を通り抜け、壁を空の色に染めました。周りには説明札の付いた岩石や晶洞がありました。
 A peça de latão gasto tinha uma agulha que apontava para o norte. Nas paredes vi continentes e rotas marítimas desenhadas.|The worn brass object had a needle pointing north. I saw continents and sea routes drawn on the walls.|使い込まれた真鍮の品には北を指す針がありました。壁には大陸と航路が描かれていました。
-Descubra a peça desaparecida e a sala onde foi parar. Você tem cinco perguntas e um único palpite.|Find the missing object and the room it ended up in. You have five questions and one guess.|消えた品とその行き先を推理しましょう。質問は5回、解答は1回です。
+Descubra a peça desaparecida e a sala onde foi parar. Você tem um único palpite.|Find the missing object and the room it ended up in. You have one guess.|消えた品とその行き先を推理しましょう。解答は1回です。
 O que você viu ou ouviu?|What did you see or hear?|何を見たり聞いたりしましたか？
 Perguntar|Ask|質問する
 Objeto|Object|品物
@@ -68,6 +68,14 @@ Agora escolha o objeto e a sala.|Now choose the object and the room.|品物と�
 Sem resposta. Confira o Ollama e tente novamente. Você manteve a pergunta.|No reply. Check Ollama and try again. You still have the same number of questions.|応答がありません。Ollamaを確認して再試行してください。質問回数は減っていません。
 Caso resolvido!|Case solved!|事件解決！
 O palpite estava incorreto.|Incorrect guess.|残念、不正解です。
+Dificuldade|Difficulty|難易度
+Fácil|Easy|かんたん
+Normal|Normal|ふつう
+Difícil|Hard|むずかしい
+A dificuldade vale a partir da próxima partida.|Difficulty applies when you start a new game.|難易度は次のゲームから適用されます。
+Fácil oferece até três lances sorteados à IA. Difícil considera a resposta do adversário.|Easy gives the AI up to three randomly selected moves. Hard considers the opponent's reply.|かんたんでは候補をランダムに最大3手選びます。むずかしいでは相手の応手も考慮します。
+Portas por setor · Fácil 4, Normal 9, Difícil 16.|Doors per sector · Easy 4, Normal 9, Hard 16.|区画ごとの扉の数 · かんたん4、ふつう9、むずかしい16。
+Limite de perguntas · Fácil 7, Normal 5, Difícil 3.|Question limit · Easy 7, Normal 5, Hard 3.|質問回数 · かんたん7回、ふつう5回、むずかしい3回。
 Idioma da interface|Interface language|表示言語
 O novo idioma será aplicado ao reabrir o aplicativo.|The new language will apply when you reopen the app.|アプリを再起動すると新しい言語が適用されます。
 Buscar conversas...|Search chats…|チャットを検索…
@@ -212,7 +220,7 @@ Pretas|Black|黒
 Jogar de|Play as|手番
 Tentar lance novamente|Retry move|指し手を再試行
 Lances da partida|Move history|棋譜
-Seu mapa indica a forma. O sensor do copiloto indica a cor.|Your map shows the shape. Your copilot's sensor shows the color.|地図は形を、相棒のセンサーは色を示します。
+O mapa indica o símbolo certo. Chance de mentira por setor · {chance}%|The map shows the correct symbol. Chance of a lie per sector · {chance}%|地図は正しい記号を示します。区画ごとに相棒がうそをつく確率 · {chance}%
 Conversa com o copiloto|Copilot conversation|相棒との会話
 Mensagem para o copiloto|Message to copilot|相棒へのメッセージ
 Ex.: Meu mapa mostra um círculo. Qual cor você vê?|e.g. My map shows a circle. What color do you see?|例：地図には丸があります。何色が見えますか？
@@ -221,8 +229,11 @@ Copiloto|Copilot|相棒
 Qual cor aparece no seu sensor?|What color does your sensor show?|センサーには何色が表示されていますか？
 Consulte o copiloto antes de escolher uma porta.|Ask your copilot before choosing a door.|扉を選ぶ前に相棒に聞いてください。
 Aguardando o copiloto…|Waiting for your copilot…|相棒の返答を待っています…
-Combine a forma do mapa com a cor do sensor.|Match the map's shape with the sensor's color.|地図の形とセンサーの色を組み合わせてください。
-Essa porta não abre. Confira as duas pistas e tente outra.|That door won't open. Check both clues and try again.|その扉は開きません。両方のヒントを確認して再試行してください。
+Meu sensor mostra a cor {color}.|My sensor shows {color}.|センサーが示す色は「{color}」です。
+Cor informada pelo copiloto · {color}|Color reported by the copilot · {color}|相棒が伝えた色 · {color}
+Essa porta não abre. Confira o símbolo do mapa e tente outra.|That door won’t open. Check the symbol on the map and try another door.|その扉は開きません。地図の記号を確かめて、別の扉を試してください。
+Registro da estação|Station log|ステーションの記録
+No setor {sector}, o copiloto mentiu. A cor certa era {color}.|In the {sector} sector, the copilot lied. The correct color was {color}.|「{sector}」では相棒がうそをつきました。正しい色は「{color}」でした。
 Saída encontrada!|Exit found!|出口を発見！
 Vocês abriram as três passagens da estação juntos.|Together, you opened all three passages.|協力して3つの通路を開きました。
 Partida concluída. Se quiser jogar de novo, escolha Nova partida.|Game complete. Choose New game to play again.|クリアしました。「新しいゲーム」で再プレイできます。
@@ -233,9 +244,27 @@ Círculo|Circle|丸
 Triângulo|Triangle|三角
 Estrela|Star|星
 Quadrado|Square|四角
+Losango|Diamond|ひし形
+Lua crescente|Crescent moon|三日月
+Coração|Heart|ハート
+Hexágono|Hexagon|六角形
+Cruz|Cross|十字
+Raio|Lightning bolt|稲妻
+Seta|Arrow|矢印
+Flor|Flower|花
 Azul|Blue|青
 Verde|Green|緑
 Roxo|Purple|紫
+Amarelo|Yellow|黄
+Laranja|Orange|オレンジ
+Rosa|Pink|ピンク
+Branco|White|白
+Vermelho|Red|赤
+Ciano|Cyan|シアン
+Marrom|Brown|茶
+Magenta|Magenta|マゼンタ
+Cinza|Gray|灰
+Você é o copiloto da Estação em Dupla. Seu sensor mostra a cor {color}. Diga essa cor ao jogador e responda à pergunta em até três frases. O jogador tem a pista do símbolo no mapa. Você não conhece o símbolo. Responda em português.|You are the Station Co-op copilot. Your sensor shows {color}. Tell the player that color and answer their question in up to three sentences in English. The player has the symbol clue on their map. You do not know the symbol.|あなたは協力ステーションの相棒です。センサーが示す色は「{color}」です。その色をプレイヤーに伝え、質問には日本語で3文以内で答えてください。記号の手がかりはプレイヤーの地図にあります。あなたは記号を知りません。
 Setor {number} de {total} · {name}|Sector {number} of {total} · {name}|区画 {number}/{total} · {name}
 Seu mapa: procure o símbolo {shape}.|Your map: look for the {shape} symbol.|地図：{shape}の記号を探してください。
 Baixando {model}…|Downloading {model}…|{model}をダウンロード中…

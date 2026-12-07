@@ -74,13 +74,15 @@ As mudanças aparecem na hora. Use **Salvar**, **Cancelar** ou **Restaurar padr�
 
 ## Jogos
 
+Escolha a **Dificuldade** e clique em **Nova partida** para aplicar o nível. No Xadrez, o Fácil oferece à IA até três lances legais sorteados. O Normal oferece todos, e o Difícil considera a próxima resposta do jogador antes de escolher os candidatos.
+
 Abra **Ferramentas → Xadrez** para jogar contra um modelo local do Ollama. Escolha o modelo e, para jogar de pretas, mude **Jogar de** e clique em **Nova partida**. Clique na peça e depois na casa destacada para mover.
 
 O tabuleiro valida os lances, incluindo roque, promoção e en passant. O modelo recebe a posição e os lances legais. Se ele não responder com um lance válido, use **Tentar lance novamente**. A partida fica disponível enquanto o app estiver aberto.
 
-Em **Ferramentas → Estação em Dupla**, combine o símbolo do seu mapa com a cor informada pelo copiloto de IA para abrir três passagens e encontrar a saída.
+Em **Ferramentas → Estação em Dupla**, combine o símbolo do seu mapa com a cor informada pelo copiloto de IA para abrir três passagens e encontrar a saída. Cada setor tem 4 portas no Fácil, 9 no Normal ou 16 no Difícil, com 2, 3 ou 4 símbolos e cores, respectivamente. A chance de o copiloto indicar a cor errada em cada setor é de 0% no Fácil, 25% no Normal e 50% no Difícil. A mentira é revelada ao abrir a porta certa.
 
-Em **Ferramentas → Museu das Coisas Perdidas**, escolha um dos três casos e faça até cinco perguntas à testemunha interpretada pelo modelo local. Use as pistas para identificar o objeto e a sala em um único palpite.
+Em **Ferramentas → Museu das Coisas Perdidas**, escolha um dos três casos e interrogue a testemunha interpretada pelo modelo local. Você tem até sete perguntas no Fácil, cinco no Normal e três no Difícil. Use as pistas para identificar o objeto e a sala em um único palpite.
 
 ## Testes
 

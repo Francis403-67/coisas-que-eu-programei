@@ -7,7 +7,7 @@ from Chessnut import Game
 from PySide6.QtWidgets import QApplication
 
 import chat_local.app as app_module
-from chat_local.chess_game import ChessMatch
+from chat_local.chess_game import ChessDialog, ChessMatch, model_candidates
 from chat_local.database import Database
 from chat_local.ollama import OllamaClient, OllamaError
 
@@ -20,6 +20,31 @@ def test_chess_validates_moves_and_recognizes_checkmate():
         assert match.play(move)
     assert match.result() == "Xeque-mate. As pretas venceram."
     assert not match.play("e2e4")
+
+
+def test_chess_difficulty_changes_moves_available_to_model():
+    match = ChessMatch()
+    for move in ("f2f3", "e7e5", "g2g4"):
+        assert match.play(move)
+    fen = match.game.get_fen()
+    moves = match.legal_moves
+    easy = model_candidates(fen, moves, "easy")
+    assert len(set(easy)) == 3 and set(easy) <= set(moves)
+    assert model_candidates(fen, moves, "normal") == moves
+    assert model_candidates(fen, moves, "hard") == ("d8h4",)
+
+
+def test_chess_difficulty_applies_on_new_match():
+    app = QApplication.instance() or QApplication([])
+    dialog = ChessDialog(None, OllamaClient(), ["local"], "local")
+    try:
+        dialog.difficulty_combo.setCurrentIndex(dialog.difficulty_combo.findData("hard"))
+        assert dialog.difficulty == "normal"
+        dialog.new_game.click()
+        assert dialog.difficulty == "hard"
+    finally:
+        dialog.close()
+        app.processEvents()
 
 
 def test_chess_supports_castling_promotion_and_en_passant():
