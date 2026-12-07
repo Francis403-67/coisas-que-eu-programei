@@ -1,0 +1,93 @@
+# OPENpersona.ia
+
+[Português](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+
+A desktop app for creating personas and chatting with AI models running locally through [Ollama](https://ollama.com/).
+
+## Requirements
+
+- Linux with [Ollama](https://ollama.com/download) installed and running
+- Python 3.10 or later
+
+## Installation
+
+```bash
+git clone https://github.com/Francis403-67/coisas-que-eu-programei.git
+cd coisas-que-eu-programei/openpersona-ia
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[test]'
+```
+
+Download a chat model with Ollama:
+
+```bash
+ollama pull qwen3.5:2b
+```
+
+To analyze images, use a model with vision support:
+
+```bash
+ollama pull qwen3-vl:4b
+```
+
+## Run the app
+
+```bash
+./openpersona-ia
+```
+
+You can also run the installed command `openpersona-ia`. On the welcome screen, select **Manage models** to download a model, or **Create chat** if one is already installed.
+
+## Interface language
+
+Open **Tools → Interface language**, choose Portuguese, English, or Japanese, and reopen the app. Existing chat content stays in its original language.
+
+## Features
+
+- Built-in personas and a library for saving, duplicating, and reusing persona settings in new chats. You can set a preferred model for each persona.
+- Local SQLite history, favorites, and search across or within chats.
+- Markdown replies with actions to copy, listen, and copy code. Regenerating a reply keeps the previous version until the new one completes successfully.
+- Image attachments with thumbnails and individual removal. Choose files, paste an image, or drag files into the message field. Chats can be exported as Markdown or plain text.
+- Read replies aloud using installed voices. Set a voice per persona or enable automatic reading.
+- **Ask AI** offers shortcuts to summarize, explain more clearly, or give an example. **Create branch** opens another chat with the history up to the selected reply.
+- Simple mode keeps the chat list, model selector, and conversation area in view.
+
+### Generation
+
+Use **Stop generation** to interrupt a reply. If generation is interrupted or the connection drops, the text received so far stays in the history. Use **Continue** next to the latest reply or **Continue reply**, which is also available in simple mode. **Recover stalled replies** retries once in direct mode when reasoning repeats, reaches its limit, or ends without a reply. **Direct reply** asks Ollama to use direct mode from the start when the model supports it.
+
+### Light mode
+
+Open **Tools → Light mode** to enable and customize the context and reply limits in tokens. A smaller context can save memory but gives the model access to less chat history. A lower reply limit can make replies end sooner.
+
+### Appearance
+
+Open **Tools → Appearance** to choose from Follow system, Light, Dark, Midnight, Sepia, and Forest. You can adjust the accent color, font, text size, spacing, and sidebar position. Background images have adjustable opacity and three fit options.
+
+Changes appear as you make them. Select **Save**, **Cancel**, or **Restore defaults**.
+
+## Backups
+
+**Export full backup** includes chats, attachments, the persona library, and voice and appearance preferences, including the background image. **Import backup** adds chats and personas and applies the preferences from the backup. Older backups can still restore chats and attachments.
+
+## Games
+
+Open **Tools → Chess** to play against a local Ollama model. Choose the model, then use **Play as** and **New game** to play as Black. Click a piece and then a highlighted square to move.
+
+The board validates moves, including castling, promotion, and en passant. The model receives the current position and legal moves. If it returns an invalid move, select **Retry move**. The game stays available while the app is open.
+
+In **Tools → Station Co-op**, match the symbol on your map with the color reported by your AI copilot to open three passages and find the exit.
+
+## Tests
+
+```bash
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
+```
+
+## Local data and privacy
+
+Chats, preferences, and attached images are stored in `~/.local/share/chat-local/`. Messages go to the local Ollama service. The app does not use a remote API.
+
+## Responsible use
+
+OPENpersona.ia is a customizable local AI tool for general uses such as conversation, study, and programming assistance. It is not intended to encourage illegal or harmful activity. Users are responsible for how they use the app and for following applicable laws.
