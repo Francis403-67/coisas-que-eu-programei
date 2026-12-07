@@ -408,6 +408,60 @@ Ativar modo leve no chat|Enable light mode in chat|チャットで軽量モー�
 Contexto (tokens)|Context (tokens)|コンテキスト（トークン）
 Resposta máxima (tokens)|Maximum reply (tokens)|回答の上限（トークン）
 Um contexto menor pode economizar memória, mas deixa menos histórico disponível ao modelo. Um limite menor de resposta pode fazer o texto terminar mais cedo.|A smaller context can save memory but makes less chat history available to the model. A lower reply limit can end the response sooner.|コンテキストを小さくするとメモリを節約できますが、モデルが参照できる履歴が少なくなります。回答の上限を下げると、文章が早く終わる場合があります。
+Modo de estudo|Study mode|学習モード
+Comparar modelos|Compare models|モデルを比較
+Cole o texto para estudar|Paste the text to study|学習する文章を貼り付けてください
+Digite uma pergunta|Enter a question|質問を入力してください
+Sua resposta|Your answer|あなたの回答
+Gerar quiz|Generate quiz|クイズを生成
+Comparar|Compare|比較
+Ver explicação|Show explanation|解説を見る
+Repetir depois|Review again|後でもう一度
+Aprendi|Got it|理解した
+Escolha um modelo e insira o texto.|Choose a model and enter some text.|モデルを選び、テキストを入力してください。
+Escolha dois modelos diferentes.|Choose two different models.|異なるモデルを2つ選んでください。
+Aguardando|Waiting|応答待ち
+Quiz inválido|Invalid quiz|無効なクイズ
+Revisão concluída|Review complete|復習が完了しました
+Biblioteca de prompts|Prompt library|プロンプトライブラリ
+Excluir|Delete|削除
+Inserir no chat|Insert into chat|チャットに挿入
+Novo prompt|New prompt|新しいプロンプト
+Preencha o nome e o texto.|Enter a name and some text.|名前とテキストを入力してください。
+Excluir este prompt?|Delete this prompt?|このプロンプトを削除しますか？
+Filtrar por etiqueta|Filter by tag|タグで絞り込む
+Etiquetas da conversa|Chat tags|チャットのタグ
+Separe as etiquetas por vírgulas|Separate tags with commas|タグをコンマで区切ってください
+Todas as etiquetas|All tags|すべてのタグ
+Desafio|Challenge|チャレンジ
+Abrir código…|Open challenge code…|コードを入力…
+Código do desafio|Challenge code|チャレンジコード
+Código inválido|Invalid code|無効なコード
+Etiquetas separadas por vírgulas|Comma-separated tags|タグをコンマで区切る
+Use {campo} para pedir um valor ao inserir o prompt.|Use {field} to ask for a value when inserting the prompt.|プロンプトを挿入する際に入力を求めるには {項目} を使います。
+Preencher campos do prompt|Fill in prompt fields|プロンプトの項目を入力
+Estudar esta resposta|Study this reply|この回答を学習する
+Revisar salvas ({count})|Review saved questions ({count})|保存した問題を復習（{count}件）
+Nota: {note}|Note: {note}|メモ：{note}
+Editar nota|Edit note|メモを編集
+Adicionar nota|Add note|メモを追加
+Nota da resposta fixada|Pinned reply note|ピン留めした回答のメモ
+Por que esta resposta é útil?|Why is this reply useful?|この回答が役立つ理由は何ですか？
+Modo detetive|Detective mode|探偵モード
+Comece uma nova partida para aplicar o modo detetive.|Start a new game to apply detective mode.|探偵モードを適用するには新しいゲームを始めてください。
+Símbolo do mapa|Map symbol|地図の記号
+Compartilhar símbolo|Share symbol|記号を共有
+Escolha o símbolo do mapa|Choose the map symbol|地図の記号を選択
+Pergunte qual símbolo aparece no mapa do jogador.|Ask which symbol is on the player's map.|プレイヤーの地図にある記号を尋ねてください。
+O jogador compartilhou o símbolo {symbol}. Diga que ele deve combinar esse símbolo com a cor.|The player shared the {symbol} symbol. Tell them to match it with the color.|プレイヤーが記号 {symbol} を共有しました。その記号と色を組み合わせるよう伝えてください。
+Meu mapa mostra {symbol}.|My map shows {symbol}.|地図には {symbol} が表示されています。
+Temos as duas pistas. Procure a porta com {symbol} e a cor {color}.|We have both clues. Find the door with {symbol} and the color {color}.|手がかりがそろいました。{symbol} と色 {color} の扉を探してください。
+Confira o símbolo no seu mapa e me diga qual aparece.|Check your map and tell me which symbol you see.|地図を確認して、表示されている記号を教えてください。
+Qual símbolo aparece no seu mapa?|Which symbol is on your map?|地図にはどの記号がありますか？
+Compartilhe o símbolo do seu mapa para liberar as portas.|Share your map symbol to unlock the doors.|扉を開けるには地図の記号を共有してください。
+Pergunte a cor ao copiloto e compartilhe o símbolo do seu mapa.|Ask your copilot for the color and share your map symbol.|相棒に色を聞き、地図の記号を共有してください。
+Guardar para revisar|Save for review|復習用に保存
+Pergunta guardada para revisar depois.|Question saved for later review.|後で復習できるよう問題を保存しました。
 """.strip().splitlines()
     )
 }

@@ -1,6 +1,5 @@
 from PySide6.QtCore import QLocale, Qt, QThread, Signal
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QHeaderView,
     QHBoxLayout,
@@ -13,6 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from chat_local.appearance import ThemedDialog
 from chat_local.i18n import tr
 from chat_local.ollama import OllamaClient, OllamaError
 
@@ -48,7 +48,7 @@ class ModelTask(QThread):
             self.error = tr(str(exc))
 
 
-class ModelManagerDialog(QDialog):
+class ModelManagerDialog(ThemedDialog):
     def __init__(self, parent, client: OllamaClient):
         super().__init__(parent)
         self.client = client
@@ -73,6 +73,7 @@ class ModelManagerDialog(QDialog):
         self.model_name.returnPressed.connect(self.download)
         download_row.addWidget(self.model_name, 1)
         self.download_button = QPushButton(tr("Baixar"))
+        self.download_button.setProperty("primaryAction", True)
         self.download_button.clicked.connect(self.download)
         download_row.addWidget(self.download_button)
         layout.addLayout(download_row)
@@ -88,6 +89,7 @@ class ModelManagerDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         self.close_button = buttons.button(QDialogButtonBox.StandardButton.Close)
+        self.close_button.setText(tr("Fechar"))
         self.refresh_button = buttons.addButton(tr("Atualizar lista"), QDialogButtonBox.ButtonRole.ActionRole)
         self.refresh_button.clicked.connect(lambda: self.start_task())
         layout.addWidget(buttons)

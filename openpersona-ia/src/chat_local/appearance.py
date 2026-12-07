@@ -1,6 +1,7 @@
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -103,7 +104,86 @@ def window_styles(settings: dict[str, str]) -> str:
                 color: {disabled_text};
             }}
         """
-    return theme_styles + f"""
+    if colors is None:
+        background, surface, text, border = (
+            "palette(window)", "palette(base)", "palette(window-text)", "palette(mid)",
+        )
+        disabled_text = "palette(mid)"
+    dialog_surfaces = (
+        "QLineEdit", "QTextEdit", "QPlainTextEdit", "QComboBox",
+        "QAbstractSpinBox", "QAbstractItemView", "QScrollArea",
+    )
+    dialog_fields = ", ".join(f"QDialog#appDialog {field}" for field in dialog_surfaces)
+    # These selectors apply only to the app's dialogs with shared appearance.
+    dialog_styles = f"""
+        {dialog_fields} {{
+            background-color: {surface};
+            color: {text};
+            border: 1px solid {border};
+            border-radius: 5px;
+            selection-background-color: {highlight};
+            selection-color: {highlight_text};
+        }}
+        QDialog#appDialog QLineEdit, QDialog#appDialog QTextEdit,
+        QDialog#appDialog QPlainTextEdit, QDialog#appDialog QComboBox,
+        QDialog#appDialog QAbstractSpinBox {{
+            padding: {max(2, padding - 1)}px;
+        }}
+        QDialog#appDialog QLineEdit:focus, QDialog#appDialog QTextEdit:focus,
+        QDialog#appDialog QPlainTextEdit:focus, QDialog#appDialog QComboBox:focus,
+        QDialog#appDialog QAbstractSpinBox:focus {{
+            border-color: {highlight};
+        }}
+        QDialog#appDialog QLabel, QDialog#appDialog QCheckBox {{
+            color: {text};
+        }}
+        QDialog#appDialog QHeaderView::section {{
+            background-color: {background};
+            color: {text};
+            border: 0;
+            border-bottom: 1px solid {border};
+            padding: {padding}px 8px;
+        }}
+        QDialog#appDialog QTableView {{
+            gridline-color: {border};
+        }}
+        QDialog#appDialog QPushButton {{
+            background-color: {surface};
+            color: {text};
+            border: 1px solid {border};
+            border-radius: 5px;
+        }}
+        QDialog#appDialog QPushButton:hover:enabled,
+        QDialog#appDialog QPushButton:focus {{
+            border-color: {highlight};
+        }}
+        QDialog#appDialog QPushButton:disabled,
+        QDialog#appDialog QLineEdit:disabled,
+        QDialog#appDialog QPlainTextEdit:disabled,
+        QDialog#appDialog QComboBox:disabled,
+        QDialog#appDialog QAbstractSpinBox:disabled {{
+            color: {disabled_text};
+        }}
+        QDialog#appDialog QPushButton[primaryAction="true"]:enabled {{
+            background-color: {highlight};
+            color: {highlight_text};
+            border: 1px solid {highlight};
+        }}
+        QDialog#appDialog QPushButton[primaryAction="true"]:focus {{
+            border-color: {highlight_text};
+        }}
+        QDialog#appDialog QProgressBar {{
+            background-color: {surface};
+            color: {text};
+            border: 1px solid {border};
+            border-radius: 5px;
+            text-align: center;
+        }}
+        QDialog#appDialog QProgressBar::chunk {{
+            background-color: {highlight};
+        }}
+    """
+    return theme_styles + dialog_styles + f"""
         QPushButton {{ padding: {padding}px 10px; }}
         QWidget#chatSidebar QPushButton {{ padding: {min(padding, 5)}px 10px; }}
         QPushButton#sendButton:enabled, QPushButton#newChatButton:enabled {{
@@ -123,8 +203,8 @@ def window_styles(settings: dict[str, str]) -> str:
 
 
 class AppearanceRoot(QWidget):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self.background_color = None
         self.background_path = ""
         self.background = QPixmap()
@@ -163,7 +243,49 @@ class AppearanceRoot(QWidget):
         painter.drawPixmap(target, self.background, self.background.rect())
 
 
-class AppearanceDialog(QDialog):
+class ThemedDialog(QDialog):
+    """An app dialog with the same appearance preferences as its main window."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("appDialog")
+        self.background_layer = AppearanceRoot(self)
+        self.background_layer.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.background_layer.lower()
+
+    def apply_dialog_appearance(self, settings: dict[str, str]):
+        self.background_layer.set_appearance(settings)
+
+        font = QFont(QApplication.font())
+        if settings["font_family"]:
+            font.setFamily(settings["font_family"])
+        font.setPointSize(int(settings["font_size"]))
+        if self.font() != font:
+            self.setFont(font)
+
+        layout = self.layout()
+        if layout is not None:
+            _, (spacing, margin, _, _, _) = DENSITIES[settings["density"]]
+            layout.setSpacing(spacing)
+            layout.setContentsMargins(margin, margin, margin, margin)
+
+    def showEvent(self, event):
+        parent = self.parentWidget()
+        while parent is not None and not hasattr(parent, "active_appearance_settings"):
+            parent = parent.parentWidget()
+        settings = parent.active_appearance_settings if parent is not None else DEFAULT_APPEARANCE_SETTINGS
+        if parent is None:
+            self.setStyleSheet(window_styles(settings))
+        self.apply_dialog_appearance(settings)
+        self.background_layer.setGeometry(self.rect())
+        super().showEvent(event)
+
+    def resizeEvent(self, event):
+        self.background_layer.setGeometry(self.rect())
+        super().resizeEvent(event)
+
+
+class AppearanceDialog(ThemedDialog):
     preview_changed = Signal(dict)
 
     def __init__(self, parent, settings: dict[str, str]):
@@ -220,7 +342,9 @@ class AppearanceDialog(QDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("Salvar"))
+        save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        save_button.setText(tr("Salvar"))
+        save_button.setProperty("primaryAction", True)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
         reset = buttons.addButton(tr("Restaurar padrões"), QDialogButtonBox.ButtonRole.ResetRole)
         reset.clicked.connect(lambda: self.load_settings(DEFAULT_APPEARANCE_SETTINGS))

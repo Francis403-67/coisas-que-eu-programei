@@ -1,6 +1,5 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QHBoxLayout,
     QInputDialog,
@@ -13,11 +12,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from chat_local.appearance import ThemedDialog
 from chat_local.i18n import tr
 from chat_local.database import Database
 
 
-class PersonaLibrary(QDialog):
+class PersonaLibrary(ThemedDialog):
     def __init__(
         self, parent, database: Database, current_name: str, current_settings: dict | None, models: list[str],
     ):
@@ -60,6 +60,7 @@ class PersonaLibrary(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self.start = buttons.addButton(tr("Criar novo chat"), QDialogButtonBox.ButtonRole.AcceptRole)
         self.start.setDefault(True)
+        self.start.setProperty("primaryAction", True)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

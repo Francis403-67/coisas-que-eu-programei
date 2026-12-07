@@ -1,11 +1,12 @@
 from dataclasses import dataclass
 from itertools import product
-from random import random, randrange, sample, shuffle
+from random import Random, random, randrange, sample, shuffle
 
 from PySide6.QtCore import QSize, Qt, QThread
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
-    QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QApplication, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel,
+    QLineEdit, QInputDialog, QMenu, QMessageBox, QPushButton, QWidget,
     QTextEdit, QVBoxLayout,
 )
 
@@ -93,27 +94,66 @@ def new_sectors(difficulty: str = "normal") -> tuple[Sector, ...]:
     )
 
 
+def challenge_code(sectors, *, detective=False):
+    shapes, colors = tuple(DOOR_SYMBOLS), tuple(DOOR_COLORS)
+    parts = []
+    for sector in sectors:
+        parts.append("".join(format(shapes.index(shape), "x") for shape in sector.shapes)
+                     + "".join(format(colors.index(color), "x") for color in sector.colors)
+                     + str(sector.reported_color_index))
+    return ("ED2-" if detective else "ED1-") + "-".join(parts)
+
+
+def decode_challenge(code):
+    prefix, *parts = code.strip().lower().split("-")
+    if prefix not in {"ed1", "ed2"} or len(parts) != len(SECTOR_NAMES):
+        raise ValueError
+    size = (len(parts[0]) - 1) // 2
+    if size not in OPTIONS_PER_AXIS.values():
+        raise ValueError
+    sectors = []
+    for name, part in zip(SECTOR_NAMES, parts):
+        if len(part) != 2 * size + 1 or any(c not in "0123456789abcdef" for c in part):
+            raise ValueError
+        numbers = [int(c, 16) for c in part]
+        shapes = tuple(tuple(DOOR_SYMBOLS)[i] for i in numbers[:size])
+        colors = tuple(tuple(DOOR_COLORS)[i] for i in numbers[size:-1])
+        if len(set(shapes)) != size or len(set(colors)) != size or numbers[-1] >= size:
+            raise ValueError
+        sectors.append(Sector(name, shapes, colors, numbers[-1]))
+    return tuple(sectors)
+
+
 class ScoutRequest(QThread):
-    def __init__(self, parent, client: OllamaClient, model: str, color: str, history: list[dict]):
+    def __init__(
+        self, parent, client: OllamaClient, model: str, color: str, history: list[dict],
+        *, detective: bool = False, symbol: str | None = None,
+    ):
         super().__init__(parent)
         self.client = client
         self.model = model
         self.color = color
         self.history = history
+        self.detective = detective
+        self.symbol = symbol
         self.reply = ""
         self.error = ""
 
     def run(self):
-        messages = [{
-            "role": "system",
-            "content": (
-                tr("Você é o copiloto da Estação em Dupla. Seu sensor mostra a cor {color}. "
-                   "Diga essa cor ao jogador e responda à pergunta em até três frases. "
-                   "O jogador tem a pista do símbolo no mapa. Você não conhece o símbolo. "
-                   "Responda em português.")
-                .format(color=tr(self.color))
-            ),
-        }, *self.history]
+        instruction = tr(
+            "Você é o copiloto da Estação em Dupla. Seu sensor mostra a cor {color}. "
+            "Diga essa cor ao jogador e responda à pergunta em até três frases. "
+            "O jogador tem a pista do símbolo no mapa. Você não conhece o símbolo. "
+            "Responda em português."
+        ).format(color=tr(self.color))
+        if self.detective:
+            if self.symbol is None:
+                instruction += " " + tr("Pergunte qual símbolo aparece no mapa do jogador.")
+            else:
+                instruction += " " + tr(
+                    "O jogador compartilhou o símbolo {symbol}. Diga que ele deve combinar esse símbolo com a cor."
+                ).format(symbol=tr(self.symbol))
+        messages = [{"role": "system", "content": instruction}, *self.history]
         try:
             chunks = self.client.stream_chat_events(self.model, messages, 0.2, think=False, timeout=30)
             with_content = (text for kind, text in chunks if kind == "content")
@@ -135,6 +175,8 @@ class CoopGameDialog(QDialog):
         self.history: list[dict] = []
         self.request = None
         self.has_hint = False
+        self.detective = False
+        self.symbol_shared = False
         self.setWindowTitle(tr("Estação em Dupla"))
         self.resize(600, 465)
 
@@ -169,6 +211,16 @@ class CoopGameDialog(QDialog):
         self.ask.clicked.connect(self.ask_scout)
         row.addWidget(self.ask)
         layout.addLayout(row)
+        self.symbol_exchange = QWidget()
+        exchange_row = QHBoxLayout(self.symbol_exchange)
+        exchange_row.setContentsMargins(0, 0, 0, 0)
+        self.symbol_choice = QComboBox()
+        self.symbol_choice.setAccessibleName(tr("Símbolo do mapa"))
+        exchange_row.addWidget(self.symbol_choice, 1)
+        self.share_symbol = QPushButton(tr("Compartilhar símbolo"))
+        self.share_symbol.clicked.connect(self.send_symbol)
+        exchange_row.addWidget(self.share_symbol)
+        layout.addWidget(self.symbol_exchange)
 
         self.door_grid = QGridLayout()
         self.door_buttons = []
@@ -191,6 +243,15 @@ class CoopGameDialog(QDialog):
         self.restart = QPushButton(tr("Nova partida"))
         self.restart.clicked.connect(self.start_over)
         footer.addWidget(self.restart)
+        self.detective_toggle = QCheckBox(tr("Modo detetive"))
+        self.detective_toggle.setToolTip(tr("Comece uma nova partida para aplicar o modo detetive."))
+        footer.addWidget(self.detective_toggle)
+        self.challenge = QPushButton(tr("Desafio"))
+        menu = QMenu(self.challenge)
+        menu.addAction(tr("Copiar código"), lambda: QApplication.clipboard().setText(challenge_code(self.sectors, detective=self.detective)))
+        menu.addAction(tr("Abrir código…"), self.import_code)
+        self.challenge.setMenu(menu)
+        footer.addWidget(self.challenge)
         footer.addStretch()
         self.exit_button = QPushButton(tr("Fechar"))
         self.exit_button.clicked.connect(self.reject)
@@ -206,13 +267,19 @@ class CoopGameDialog(QDialog):
         sector = self.sectors[self.round_index]
         self.history = []
         self.has_hint = False
+        self.symbol_shared = False
+        self.symbol_choice.clear()
+        self.symbol_choice.addItem(tr("Escolha o símbolo do mapa"), None)
+        for shape in sorted(sector.shapes, key=tr):
+            self.symbol_choice.addItem(tr(shape), shape)
         self.heading.setText(tr("Setor {number} de {total} · {name}").format(
             number=self.round_index + 1, total=len(self.sectors), name=tr(sector.name),
         ))
         self.map_clue.setText(tr("Seu mapa: procure o símbolo {shape}.").format(shape=tr(sector.shape).lower()))
         self.radio.clear()
         self.question.clear()
-        self.paths = sector.doors()
+        self.paths = list(product(sector.shapes, sector.colors))
+        Random(challenge_code(self.sectors) + str(self.round_index)).shuffle(self.paths)
         for button in self.door_buttons:
             self.door_grid.removeWidget(button)
             button.hide()
@@ -234,10 +301,17 @@ class CoopGameDialog(QDialog):
         self.ask.setEnabled(idle and not self.game_won)
         self.question.setEnabled(idle and not self.game_won)
         self.restart.setEnabled(idle)
+        self.challenge.setEnabled(idle)
         self.difficulty_combo.setEnabled(idle)
+        self.detective_toggle.setEnabled(idle)
+        self.symbol_exchange.setVisible(self.detective and not self.game_won)
+        can_share = idle and self.has_hint and not self.symbol_shared and not self.game_won
+        self.symbol_choice.setEnabled(can_share)
+        self.share_symbol.setEnabled(can_share)
+        can_open = self.has_hint and (not self.detective or self.symbol_shared)
         self.exit_button.setEnabled(idle)
         for index, button in enumerate(self.door_buttons):
-            button.setEnabled(idle and self.has_hint and not self.game_won and index < len(self.paths))
+            button.setEnabled(idle and can_open and not self.game_won and index < len(self.paths))
 
     def append_radio(self, speaker: str, text: str):
         has_messages = not self.radio.document().isEmpty()
@@ -250,12 +324,26 @@ class CoopGameDialog(QDialog):
             return
         question = self.question.text().strip() or tr("Qual cor aparece no seu sensor?")
         self.question.clear()
+        self.send_to_scout(question)
+
+    def send_symbol(self):
+        if self.request is not None or self.game_won or not self.detective or not self.has_hint or self.symbol_shared:
+            return
+        symbol = self.symbol_choice.currentData()
+        if symbol is None:
+            self.status.setText(tr("Escolha o símbolo do mapa"))
+            self.symbol_choice.setFocus()
+            return
+        self.send_to_scout(tr("Meu mapa mostra {symbol}.").format(symbol=tr(symbol)), symbol=symbol)
+
+    def send_to_scout(self, question, *, symbol=None):
         self.append_radio(tr("Você"), question)
         self.history.append({"role": "user", "content": question})
         self.status.setText(tr("Aguardando o copiloto…"))
+        sector = self.sectors[self.round_index]
         self.request = ScoutRequest(
-            self, self.client, self.model, self.sectors[self.round_index].reported_color,
-            self.history[-9:],
+            self, self.client, self.model, sector.color if self.detective else sector.reported_color,
+            self.history[-9:], detective=self.detective, symbol=symbol,
         )
         self.request.finished.connect(self.receive_hint)
         self.update_controls()
@@ -269,21 +357,40 @@ class CoopGameDialog(QDialog):
             self.status.setText(request.error)
         else:
             sector = self.sectors[self.round_index]
-            color = tr(sector.reported_color)
+            color = tr(request.color)
             reply = request.reply
             # Keep the clue consistent even if the model ignores its instructions.
             normalized = reply.casefold()
             other_color_mentioned = any(
                 tr(option).casefold() in normalized
                 for option in sector.colors
-                if option != sector.reported_color
+                if option != request.color
             )
             if color.casefold() not in normalized or other_color_mentioned:
                 reply = tr("Meu sensor mostra a cor {color}.").format(color=color)
+            if self.detective and not self.symbol_shared:
+                if request.symbol == sector.shape:
+                    self.symbol_shared = True
+                    symbol = tr(sector.shape)
+                    other_symbol_mentioned = any(
+                        tr(option).casefold() in normalized
+                        for option in sector.shapes if option != sector.shape
+                    )
+                    if (symbol.casefold() not in reply.casefold() or other_symbol_mentioned):
+                        reply = tr(
+                            "Temos as duas pistas. Procure a porta com {symbol} e a cor {color}."
+                        ).format(symbol=symbol, color=color)
+                elif request.symbol is not None:
+                    reply = tr("Confira o símbolo no seu mapa e me diga qual aparece.")
+                elif not self.has_hint and not any(mark in reply for mark in ("?", "？")):
+                    reply += " " + tr("Qual símbolo aparece no seu mapa?")
             self.history.append({"role": "assistant", "content": reply})
             self.append_radio(tr("Copiloto"), reply)
             self.has_hint = True
-            self.status.setText(tr("Cor informada pelo copiloto · {color}").format(color=color))
+            if self.detective and not self.symbol_shared:
+                self.status.setText(tr("Compartilhe o símbolo do seu mapa para liberar as portas."))
+            else:
+                self.status.setText(tr("Cor informada pelo copiloto · {color}").format(color=color))
         request.deleteLater()
         self.update_controls()
 
@@ -291,6 +398,8 @@ class CoopGameDialog(QDialog):
         if self.request is not None or self.game_won or not self.has_hint:
             return
         sector = self.sectors[self.round_index]
+        if (self.detective and not self.symbol_shared) or not 0 <= index < len(self.paths):
+            return
         if self.paths[index] != (sector.shape, sector.color):
             self.status.setText(tr("Essa porta não abre. Confira o símbolo do mapa e tente outra."))
             return
@@ -304,21 +413,41 @@ class CoopGameDialog(QDialog):
             self.update_controls()
         else:
             self.load_sector()
-        if sector.copilot_lies:
+        if sector.copilot_lies and not self.detective:
             self.append_radio(tr("Registro da estação"), tr(
                 "No setor {sector}, o copiloto mentiu. A cor certa era {color}."
             ).format(sector=tr(sector.name), color=tr(sector.color)))
 
+    def import_code(self):
+        text, accepted = QInputDialog.getText(self, tr("Desafio"), tr("Código do desafio"))
+        if not accepted:
+            return
+        try:
+            sectors = decode_challenge(text)
+        except (IndexError, ValueError):
+            QMessageBox.warning(self, tr("Desafio"), tr("Código inválido"))
+            return
+        difficulty = next(key for key, size in OPTIONS_PER_AXIS.items() if size == len(sectors[0].shapes))
+        self.difficulty_combo.setCurrentIndex(self.difficulty_combo.findData(difficulty))
+        self.detective_toggle.setChecked(text.strip().lower().startswith("ed2-"))
+        self.begin_challenge(difficulty, sectors)
+
     def start_over(self):
         if self.request is None:
-            self.round_index = 0
             difficulty = self.difficulty_combo.currentData()
-            self.sectors = new_sectors(difficulty)
-            chance = int(LIE_CHANCES[difficulty] * 100)
-            self.rules.setText(tr(
-                "O mapa indica o símbolo certo. Chance de mentira por setor · {chance}%"
-            ).format(chance=chance))
-            self.load_sector()
+            self.begin_challenge(difficulty, new_sectors(difficulty))
+
+    def begin_challenge(self, difficulty, sectors):
+        self.round_index = 0
+        self.detective = self.detective_toggle.isChecked()
+        self.sectors = sectors
+        chance = int(LIE_CHANCES[difficulty] * 100)
+        self.rules.setText(tr(
+            "O mapa indica o símbolo certo. Chance de mentira por setor · {chance}%"
+        ).format(chance=chance))
+        if self.detective:
+            self.rules.setText(tr("Pergunte a cor ao copiloto e compartilhe o símbolo do seu mapa."))
+        self.load_sector()
 
     def reject(self):
         if self.request is None:

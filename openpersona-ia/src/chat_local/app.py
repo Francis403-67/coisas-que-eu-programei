@@ -15,7 +15,7 @@ from time import monotonic
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QLocale, QObject, QSaveFile, QSignalBlocker, QSize, QThread, Qt, QUrl, Signal
+from PySide6.QtCore import QIODevice, QLocale, QObject, QSaveFile, QSignalBlocker, QSize, QThread, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
@@ -60,7 +60,10 @@ from PySide6.QtWidgets import (
 )
 
 from chat_local.i18n import LANGUAGES, configure_language, save_language, saved_language, tr
-from chat_local.appearance import AppearanceDialog, AppearanceRoot, DENSITIES, THEMES, window_styles
+from chat_local.activities import ModelActivity, PromptLibrary
+from chat_local.appearance import (
+    DENSITIES, THEMES, AppearanceDialog, AppearanceRoot, ThemedDialog, window_styles,
+)
 from chat_local.attachments import AttachmentPreview, MessageComposer
 from chat_local.database import Database
 from chat_local.backup import create_backup, import_backup
@@ -369,6 +372,10 @@ class MainWindow(QMainWindow):
         self.stop_speech_button.clicked.connect(self.stop_speech)
         self.stop_speech_button.setEnabled(False)
         sidebar.addWidget(self.chat_search)
+        self.tag_filter = QComboBox()
+        self.tag_filter.setAccessibleName(tr("Filtrar por etiqueta"))
+        self.tag_filter.currentIndexChanged.connect(self.load_chats)
+        sidebar.addWidget(self.tag_filter)
         sidebar.addWidget(self.new_chat_button)
         sidebar.addWidget(self.favorite_chat_button)
         sidebar.addWidget(self.chat_list)
@@ -397,6 +404,11 @@ class MainWindow(QMainWindow):
         model_layout.addWidget(self.persona_toggle)
         tools_button = QPushButton(tr("Ferramentas"))
         tools_menu = QMenu(tools_button)
+        tools_menu.addAction(tr("Comparar modelos"), lambda: self.open_model_activity(False))
+        tools_menu.addAction(tr("Modo de estudo"), lambda: self.open_model_activity(True))
+        tools_menu.addAction(tr("Biblioteca de prompts"), self.open_prompt_library)
+        tools_menu.addAction(tr("Etiquetas da conversa"), self.edit_tags)
+        tools_menu.addSeparator()
         tools_menu.addAction(tr("Salvar persona"), self.save_persona)
         tools_menu.addAction(tr("Aparência"), self.open_appearance_settings)
         tools_menu.addAction(tr("Idioma da interface"), self.choose_interface_language)
@@ -504,6 +516,11 @@ class MainWindow(QMainWindow):
             [self.message_search_panel]
         )
         self.input_edit = MessageComposer()
+        self.draft_timer = QTimer(self)
+        self.draft_timer.setSingleShot(True)
+        self.draft_timer.setInterval(350)
+        self.draft_timer.timeout.connect(self.save_current_draft)
+        self.input_edit.textChanged.connect(self.draft_timer.start)
         self.input_edit.setObjectName("inputEdit")
         self.input_edit.setPlaceholderText(tr("Escreva uma mensagem ou arraste uma imagem…"))
         self.input_edit.image_files_added.connect(self.add_message_images)
@@ -591,7 +608,7 @@ class MainWindow(QMainWindow):
 
     def open_light_mode_settings(self):
         enabled, context, reply = self.database.get_light_mode()
-        dialog = QDialog(self)
+        dialog = ThemedDialog(self)
         dialog.setWindowTitle(tr("Configurar modo leve"))
         dialog.setMinimumWidth(410)
         layout = QVBoxLayout(dialog)
@@ -623,7 +640,9 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("Salvar"))
+        save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        save_button.setText(tr("Salvar"))
+        save_button.setProperty("primaryAction", True)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -729,10 +748,14 @@ class MainWindow(QMainWindow):
 
     def apply_appearance(self, settings: dict[str, str] | None = None):
         settings = self.appearance_settings if settings is None else settings
+        self.active_appearance_settings = settings
         style = window_styles(settings)
         if self.styleSheet() != style:
             self.setStyleSheet(style)
         self.root_widget.set_appearance(settings)
+        for dialog in self.findChildren(ThemedDialog):
+            if dialog.isVisible():
+                dialog.apply_dialog_appearance(settings)
         _, theme_colors = THEMES[settings["theme"]]
         link_color = QColor(theme_colors[2]) if theme_colors else self.palette().color(QPalette.ColorRole.WindowText)
         self.messages_edit.set_link_color(link_color)
@@ -831,6 +854,48 @@ class MainWindow(QMainWindow):
             self.status_label.setText(tr(str(exc)))
         self.update_welcome()
 
+    def open_model_activity(self, study, source=""):
+        dialog = ModelActivity(self, study, source=source)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_prompt_library(self):
+        dialog = PromptLibrary(self)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            if self.chat_id is None:
+                self.create_chat()
+            if self.chat_id is not None:
+                self.input_edit.moveCursor(QTextCursor.MoveOperation.End)
+                if self.input_edit.toPlainText().strip():
+                    self.input_edit.insertPlainText("\n\n")
+                self.input_edit.insertPlainText(dialog.rendered_prompt)
+                self.input_edit.setFocus()
+        finally:
+            dialog.deleteLater()
+
+    def edit_tags(self):
+        if self.chat_id is None:
+            QMessageBox.information(self, tr("Etiquetas da conversa"), tr("Selecione uma conversa."))
+            return
+        db = self.database.connection
+        tags = [row[0] for row in db.execute(
+            "SELECT tag FROM chat_tags WHERE chat_id=? ORDER BY tag", (self.chat_id,),
+        )]
+        value, accepted = QInputDialog.getText(
+            self, tr("Etiquetas da conversa"), tr("Separe as etiquetas por vírgulas"), text=", ".join(tags),
+        )
+        if accepted:
+            with db:
+                db.execute("DELETE FROM chat_tags WHERE chat_id=?", (self.chat_id,))
+                db.executemany("INSERT INTO chat_tags VALUES (?,?)", [
+                    (self.chat_id, tag) for tag in {word.strip() for word in value.split(",")} if tag
+                ])
+            self.load_chats()
+
     def load_chats(self, *_):
         selected_chat_id = self.chat_id
         if selected_chat_id is None:
@@ -846,7 +911,20 @@ class MainWindow(QMainWindow):
         query = self.chat_search.text().strip().casefold()
         selected_item = None
         self.chat_list.clear()
+        db = self.database.connection
+        tag = self.tag_filter.currentData()
+        with QSignalBlocker(self.tag_filter):
+            self.tag_filter.clear()
+            self.tag_filter.addItem(tr("Todas as etiquetas"), None)
+            for row in db.execute("SELECT DISTINCT tag FROM chat_tags ORDER BY tag"):
+                self.tag_filter.addItem(row[0], row[0])
+            self.tag_filter.setCurrentIndex(max(0, self.tag_filter.findData(tag)))
+        self.tag_filter.setVisible(self.tag_filter.count() > 1)
+        tag = self.tag_filter.currentData()
+        matching = {row[0] for row in db.execute("SELECT chat_id FROM chat_tags WHERE tag=?", (tag,))}
         for chat in self.database.list_chats():
+            if tag and chat["id"] not in matching:
+                continue
             if query and query not in chat["title"].casefold():
                 contents = self.database.list_messages(chat["id"])
                 if not any(query in message["content"].casefold() for message in contents):
@@ -987,6 +1065,7 @@ class MainWindow(QMainWindow):
         if self.model_combo.findText(model) < 0:
             QMessageBox.warning(self, tr("Modelo indisponível"), tr("O modelo {model} não está disponível no Ollama.").format(model=model))
             return
+        self.tag_filter.setCurrentIndex(0)
         self.chat_search.clear()
         chat_id = self.database.create_chat(
             tr("Novo chat") if title is None else title,
@@ -999,7 +1078,7 @@ class MainWindow(QMainWindow):
             voice_language=voice_language,
             voice_id=voice_id,
         )
-        self.chat_id = chat_id
+        self.switch_chat_draft(chat_id)
         self.load_chats()
         self.open_chat(self.chat_list.currentItem())
         if self.simple_mode:
@@ -1117,6 +1196,19 @@ class MainWindow(QMainWindow):
                 enabled,
             )
 
+    def save_current_draft(self):
+        self.draft_timer.stop()
+        if self.chat_id is not None:
+            self.database.save_draft(self.chat_id, self.input_edit.toPlainText())
+
+    def switch_chat_draft(self, chat_id):
+        if self.chat_id == chat_id:
+            return
+        self.save_current_draft()
+        self.chat_id = chat_id
+        with QSignalBlocker(self.input_edit):
+            self.input_edit.setPlainText(self.database.get_draft(chat_id) if chat_id is not None else "")
+
     def open_chat(self, item):
         if item is None:
             return
@@ -1125,7 +1217,7 @@ class MainWindow(QMainWindow):
         if chat is None:
             return
         self.stop_speech()
-        self.chat_id = chat_id
+        self.switch_chat_draft(chat_id)
         self.update_welcome()
         self.is_favorite = bool(chat["is_favorite"])
         self.favorite_chat_button.blockSignals(True)
@@ -1320,7 +1412,7 @@ class MainWindow(QMainWindow):
             return
 
         self.stop_speech()
-        dialog = QDialog(self)
+        dialog = ThemedDialog(self)
         dialog.setWindowTitle(tr("Configurar voz"))
         form = QFormLayout(dialog)
 
@@ -1417,6 +1509,7 @@ class MainWindow(QMainWindow):
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
         )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setProperty("primaryAction", True)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
@@ -1477,7 +1570,7 @@ class MainWindow(QMainWindow):
             return
 
         self.stop_speech()
-        dialog = QDialog(self)
+        dialog = ThemedDialog(self)
         dialog.setWindowTitle(tr("Voz da persona"))
         form = QFormLayout(dialog)
         use_default = QCheckBox(tr("Usar a voz padrão"))
@@ -1558,6 +1651,7 @@ class MainWindow(QMainWindow):
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
         )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setProperty("primaryAction", True)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
@@ -1934,8 +2028,10 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        self.draft_timer.stop()
         self.database.delete_chat(self.chat_id)
         self.chat_id = None
+        self.input_edit.clear()
         self.clear_pending_images()
         self.messages_edit.clear()
         self.title_edit.clear()
@@ -2020,6 +2116,12 @@ class MainWindow(QMainWindow):
             preview = " ".join(message["content"].split())
             if len(preview) > 64:
                 preview = preview[:63] + "…"
+            note = message["pin_note"]
+            if note:
+                summary = " ".join(note.split())
+                if len(summary) > 44:
+                    summary = summary[:43] + "…"
+                preview += " · " + tr("Nota: {note}").format(note=summary)
             action = self.pins_menu.addAction(preview.replace("&", "&&"))
             action.triggered.connect(
                 lambda checked=False, mid=message["id"]: self.jump_to_message(mid)
@@ -2058,6 +2160,10 @@ class MainWindow(QMainWindow):
                 menu.addSeparator()
             label = tr("Desafixar resposta") if message["pinned"] else tr("Fixar resposta")
             actions[menu.addAction(label)] = "toggle-pin"
+            if message["pinned"]:
+                label = tr("Editar nota") if message["pin_note"] else tr("Adicionar nota")
+                actions[menu.addAction(label)] = "pin-note"
+            actions[menu.addAction(tr("Estudar esta resposta"))] = "study"
             actions[menu.addAction(tr("Criar ramificação"))] = "branch"
             chosen = menu.exec(QCursor.pos())
             menu.deleteLater()
@@ -2065,6 +2171,19 @@ class MainWindow(QMainWindow):
                 self.handle_message_action(
                     QUrl(f"chat-action://{self.message_action_token}/{actions[chosen]}/{message_id}")
                 )
+            return
+        if action == "study":
+            if not message["interrupted"] and message["content"].strip():
+                self.open_model_activity(True, source=message["content"])
+            return
+        if action == "pin-note":
+            if message["pinned"]:
+                note, accepted = QInputDialog.getMultiLineText(
+                    self, tr("Nota da resposta fixada"), tr("Por que esta resposta é útil?"),
+                    message["pin_note"],
+                )
+                if accepted:
+                    self.database.set_pin_note(self.chat_id, message["id"], note.strip())
             return
         if action == "toggle-pin":
             if not message["interrupted"] and message["content"].strip():
@@ -2129,8 +2248,9 @@ class MainWindow(QMainWindow):
             return
         if branch_id is None:
             return
+        self.tag_filter.setCurrentIndex(0)
         self.chat_search.clear()
-        self.chat_id = branch_id
+        self.switch_chat_draft(branch_id)
         self.load_chats()
         self.open_chat(self.chat_list.currentItem())
         if source["model"] in self.installed_models:
@@ -2154,6 +2274,7 @@ class MainWindow(QMainWindow):
         self.owned_pending_images.difference_update(image_paths)
         self.render_current_chat()
         self.input_edit.clear()
+        self.save_current_draft()
         self.clear_pending_images()
         self.request_response()
 
@@ -2458,6 +2579,7 @@ class MainWindow(QMainWindow):
         self.stop_speech()
         self.cleanup_worker()
         self.clear_pending_images()
+        self.save_current_draft()
         self.database.close()
         event.accept()
 

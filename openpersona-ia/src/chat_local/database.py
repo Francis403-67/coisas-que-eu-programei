@@ -75,6 +75,28 @@ class Database:
                 FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS chat_drafts (
+                chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                body TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS study_review (
+                question TEXT NOT NULL,
+                answer TEXT NOT NULL,
+                PRIMARY KEY (question, answer)
+            );
+            CREATE TABLE IF NOT EXISTS saved_prompts (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, body TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS prompt_tags (
+                prompt_id INTEGER NOT NULL REFERENCES saved_prompts(id) ON DELETE CASCADE,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (prompt_id, tag)
+            );
+            CREATE TABLE IF NOT EXISTS chat_tags (
+                chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (chat_id, tag)
+            );
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -121,6 +143,10 @@ class Database:
             row["name"]
             for row in self.connection.execute("PRAGMA table_info(messages)")
         }
+        if "pin_note" not in message_columns:
+            self.connection.execute(
+                "ALTER TABLE messages ADD COLUMN pin_note TEXT NOT NULL DEFAULT ''"
+            )
         if "pinned" not in message_columns:
             self.connection.execute(
                 "ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
@@ -632,6 +658,47 @@ class Database:
                     settings.items(),
                 )
         return len(chats)
+
+    def get_draft(self, chat_id: int) -> str:
+        row = self.connection.execute(
+            "SELECT body FROM chat_drafts WHERE chat_id = ?", (chat_id,),
+        ).fetchone()
+        return row["body"] if row else ""
+
+    def save_draft(self, chat_id: int, body: str):
+        with self.connection:
+            if body:
+                self.connection.execute(
+                    "INSERT INTO chat_drafts(chat_id, body) VALUES (?, ?) "
+                    "ON CONFLICT(chat_id) DO UPDATE SET body = excluded.body",
+                    (chat_id, body),
+                )
+            else:
+                self.connection.execute("DELETE FROM chat_drafts WHERE chat_id = ?", (chat_id,))
+
+    def review_cards(self) -> list[dict]:
+        return [dict(row) for row in self.connection.execute(
+            "SELECT question, answer FROM study_review ORDER BY rowid"
+        )]
+
+    def save_review_card(self, question: str, answer: str):
+        with self.connection:
+            self.connection.execute(
+                "INSERT OR IGNORE INTO study_review(question, answer) VALUES (?, ?)", (question, answer),
+            )
+
+    def finish_review_card(self, question: str, answer: str):
+        with self.connection:
+            self.connection.execute(
+                "DELETE FROM study_review WHERE question = ? AND answer = ?", (question, answer),
+            )
+
+    def set_pin_note(self, chat_id: int, message_id: int, note: str):
+        with self.connection:
+            self.connection.execute(
+                "UPDATE messages SET pin_note = ? WHERE chat_id = ? AND id = ? AND pinned = 1",
+                (note, chat_id, message_id),
+            )
 
     def set_pinned(self, chat_id: int, message_id: int, pinned: bool):
         with self.connection:

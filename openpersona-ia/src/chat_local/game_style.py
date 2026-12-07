@@ -25,7 +25,7 @@ def style_game(dialog, layout, symbol, background, panel, ink, accent, contrast,
     dialog.setObjectName("game")
     dialog.setStyleSheet(f"""
         QDialog#game {{ background: {background}; }}
-        #game QLabel {{ color: {ink}; background: transparent; }}
+        #game QLabel, #game QCheckBox {{ color: {ink}; background: transparent; }}
         #game QLabel#gameTitle {{
             color: {accent}; font-size: 21px; font-weight: bold; padding-bottom: 5px;
             border-bottom: 2px solid {accent};
