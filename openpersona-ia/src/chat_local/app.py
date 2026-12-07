@@ -63,6 +63,7 @@ from chat_local.attachments import AttachmentPreview, MessageComposer
 from chat_local.database import Database
 from chat_local.backup import create_backup, import_backup
 from chat_local.export import attachment_display_name, format_chat_export
+from chat_local.model_manager import ModelManagerDialog
 from chat_local.ollama import OllamaClient, OllamaError
 from chat_local.personas import PersonaLibrary
 
@@ -399,6 +400,9 @@ class MainWindow(QMainWindow):
         model_layout.addWidget(QLabel("Modelo"))
         self.model_combo = QComboBox()
         model_layout.addWidget(self.model_combo, 1)
+        manage_models_button = QPushButton("Gerenciar modelos")
+        manage_models_button.clicked.connect(self.open_model_manager)
+        model_layout.addWidget(manage_models_button)
         save_button = QPushButton("Salvar persona")
         save_button.clicked.connect(self.save_persona)
         model_layout.addWidget(save_button)
@@ -647,6 +651,22 @@ class MainWindow(QMainWindow):
         for editor in (self.messages_edit, self.input_edit, self.thinking_edit):
             editor.setFont(font)
             editor.document().setDefaultFont(font)
+
+    def open_model_manager(self):
+        dialog = ModelManagerDialog(self, self.ollama)
+        try:
+            dialog.exec()
+            if dialog.models is not None:
+                selected = self.model_combo.currentText()
+                with QSignalBlocker(self.model_combo):
+                    self.model_combo.clear()
+                    self.model_combo.addItems([name for name, _ in dialog.models])
+                    if selected and self.model_combo.findText(selected) == -1:
+                        self.model_combo.addItem(selected)
+                    if selected:
+                        self.model_combo.setCurrentText(selected)
+        finally:
+            dialog.deleteLater()
 
     def load_models(self):
         try:

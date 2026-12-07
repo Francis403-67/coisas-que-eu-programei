@@ -23,12 +23,50 @@ class OllamaClient:
             response.close()
 
     def list_models(self) -> list[str]:
+        return [name for name, _ in self.list_model_details()]
+
+    def list_model_details(self) -> list[tuple[str, int | None]]:
         try:
             with request.urlopen(f"{self.base_url}/api/tags", timeout=5) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except (HTTPError, URLError, TimeoutError) as exc:
-            raise OllamaError("Nao foi possivel acessar o Ollama.") from exc
-        return [model["name"] for model in data.get("models", [])]
+                data = json.load(response)
+            return [(model["name"], model.get("size")) for model in data.get("models", [])]
+        except OSError as exc:
+            raise OllamaError("Não foi possível acessar o Ollama.") from exc
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise OllamaError("O Ollama retornou uma lista de modelos inválida.") from exc
+
+    def pull_model(self, model: str) -> Iterator[dict[str, Any]]:
+        pull_request = request.Request(
+            f"{self.base_url}/api/pull",
+            data=json.dumps({"model": model, "stream": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with request.urlopen(pull_request, timeout=120) as response:
+                for line in response:
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    if not isinstance(event, dict):
+                        raise OllamaError("O Ollama retornou um progresso inválido.")
+                    if event.get("error"):
+                        raise OllamaError(str(event["error"]))
+                    yield event
+                    if event.get("status") == "success":
+                        return
+        except HTTPError as exc:
+            with exc:
+                try:
+                    message = json.load(exc).get("error")
+                except (AttributeError, OSError, ValueError):
+                    message = None
+            raise OllamaError(message or f"O download falhou (HTTP {exc.code}).") from exc
+        except OSError as exc:
+            raise OllamaError("A conexão com o Ollama falhou durante o download.") from exc
+        except ValueError as exc:
+            raise OllamaError("O Ollama retornou um progresso inválido.") from exc
+        raise OllamaError("O Ollama encerrou o download sem confirmar a conclusão.")
 
     def stream_chat(
         self,

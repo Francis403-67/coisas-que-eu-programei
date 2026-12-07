@@ -1,0 +1,160 @@
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QHeaderView,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+from chat_local.ollama import OllamaClient, OllamaError
+
+
+def format_model_size(size: int | None) -> str:
+    if type(size) is not int or size < 0:
+        return "Indisponível"
+    for unit, factor in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
+        if size >= factor:
+            return f"{size / factor:.1f}".replace(".", ",") + f" {unit}"
+    return f"{size} B"
+
+
+class ModelTask(QThread):
+    progress = Signal(dict)
+
+    def __init__(self, parent, client: OllamaClient, model: str | None):
+        super().__init__(parent)
+        self.client = client
+        self.model = model
+        self.downloaded = False
+        self.models = None
+        self.error = ""
+
+    def run(self):
+        try:
+            if self.model is not None:
+                for event in self.client.pull_model(self.model):
+                    self.progress.emit(event)
+                self.downloaded = True
+            self.models = self.client.list_model_details()
+        except OllamaError as exc:
+            self.error = str(exc)
+
+
+class ModelManagerDialog(QDialog):
+    def __init__(self, parent, client: OllamaClient):
+        super().__init__(parent)
+        self.client = client
+        self.models = None
+        self.task = None
+        self.setWindowTitle("Gerenciador de modelos")
+        self.resize(540, 360)
+
+        layout = QVBoxLayout(self)
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Modelo instalado", "Tamanho"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.table)
+
+        download_row = QHBoxLayout()
+        self.model_name = QLineEdit()
+        self.model_name.setAccessibleName("Nome do modelo no Ollama")
+        self.model_name.setPlaceholderText("Ex.: qwen3.5:2b")
+        self.model_name.textChanged.connect(self.update_buttons)
+        self.model_name.returnPressed.connect(self.download)
+        download_row.addWidget(self.model_name, 1)
+        self.download_button = QPushButton("Baixar")
+        self.download_button.clicked.connect(self.download)
+        download_row.addWidget(self.download_button)
+        layout.addLayout(download_row)
+
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.hide()
+        layout.addWidget(self.progress)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        self.close_button = buttons.button(QDialogButtonBox.StandardButton.Close)
+        self.refresh_button = buttons.addButton("Atualizar lista", QDialogButtonBox.ButtonRole.ActionRole)
+        self.refresh_button.clicked.connect(lambda: self.start_task())
+        layout.addWidget(buttons)
+        self.start_task()
+
+    def update_buttons(self):
+        idle = self.task is None
+        self.download_button.setEnabled(idle and bool(self.model_name.text().strip()))
+        self.refresh_button.setEnabled(idle)
+        self.close_button.setEnabled(idle)
+
+    def download(self):
+        if self.download_button.isEnabled():
+            self.start_task(self.model_name.text().strip())
+
+    def start_task(self, model: str | None = None):
+        if self.task is not None:
+            return
+        self.task = ModelTask(self, self.client, model)
+        self.task.progress.connect(self.show_progress)
+        self.task.finished.connect(self.finish_task)
+        self.update_buttons()
+        self.progress.setVisible(model is not None)
+        self.progress.setRange(0, 0)
+        self.status.setText(f"Baixando {model}…" if model else "Carregando modelos…")
+        self.task.start()
+
+    def show_progress(self, event: dict):
+        completed, total = event.get("completed"), event.get("total")
+        if type(completed) is int and type(total) is int and total > 0:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(max(0, min(100, completed * 100 // total)))
+        else:
+            self.progress.setRange(0, 0)
+        status = str(event.get("status", ""))
+        if status.startswith("pulling"):
+            status = "Baixando arquivos do modelo…"
+        elif status == "success":
+            status = "Atualizando lista de modelos…"
+        else:
+            status = "Preparando ou verificando o modelo…"
+        self.status.setText(status)
+
+    def finish_task(self):
+        task = self.task
+        self.task = None
+        self.update_buttons()
+        self.progress.hide()
+        if task.models is not None:
+            self.models = task.models
+            self.table.setRowCount(len(self.models))
+            for row, (name, size) in enumerate(self.models):
+                self.table.setItem(row, 0, QTableWidgetItem(name))
+                self.table.setItem(row, 1, QTableWidgetItem(format_model_size(size)))
+        if task.downloaded:
+            self.model_name.clear()
+            message = f"{task.model} baixado."
+            if task.error:
+                message += f" Falha ao atualizar a lista. {task.error}"
+        elif task.error:
+            message = task.error
+        elif not self.models:
+            message = "Nenhum modelo instalado."
+        else:
+            message = ""
+        self.status.setText(message)
+        task.deleteLater()
+
+    def reject(self):
+        if self.task is None:
+            super().reject()
