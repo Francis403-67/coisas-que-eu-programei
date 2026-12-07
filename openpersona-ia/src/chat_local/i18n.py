@@ -39,6 +39,35 @@ _MESSAGES = {
     source: (english, japanese)
     for source, english, japanese in (
         line.split("|") for line in """
+Museu das Coisas Perdidas|Museum of Lost Things|失くし物の博物館
+A melodia esquecida|The forgotten melody|忘れられた旋律
+A viagem impossível|The impossible journey|ありえない旅
+O brilho misterioso|The mysterious glow|謎の輝き
+Caixa de música|Music box|オルゴール
+Sala dos Relógios|Clock Room|時計の間
+Cristal azul|Blue crystal|青い結晶
+Galeria de Minerais|Mineral Gallery|鉱物展示室
+Bússola antiga|Antique compass|古い方位磁針
+Sala dos Mapas|Map Room|地図の間
+Uma chave dava corda à peça de madeira. Ao abrir a tampa, ouvi uma canção. Na sala, dezenas de pêndulos marcavam as horas.|A key wound up the wooden object. When I opened the lid, I heard a tune. Dozens of pendulums marked the hours around me.|木製の品は鍵でぜんまいを巻く仕組みでした。ふたを開けると曲が流れ、部屋では何十もの振り子が時を刻んでいました。
+A luz atravessava as facetas da peça e tingia a parede da cor do céu. Ao redor havia rochas e geodos etiquetados.|Light passed through the facets and painted the wall the color of the sky. Labeled rocks and geodes surrounded me.|光がいくつもの面を通り抜け、壁を空の色に染めました。周りには説明札の付いた岩石や晶洞がありました。
+A peça de latão gasto tinha uma agulha que apontava para o norte. Nas paredes vi continentes e rotas marítimas desenhadas.|The worn brass object had a needle pointing north. I saw continents and sea routes drawn on the walls.|使い込まれた真鍮の品には北を指す針がありました。壁には大陸と航路が描かれていました。
+Descubra a peça desaparecida e a sala onde foi parar. Você tem cinco perguntas e um único palpite.|Find the missing object and the room it ended up in. You have five questions and one guess.|消えた品とその行き先を推理しましょう。質問は5回、解答は1回です。
+O que você viu ou ouviu?|What did you see or hear?|何を見たり聞いたりしましたか？
+Perguntar|Ask|質問する
+Objeto|Object|品物
+Sala|Room|部屋
+Dar palpite|Submit guess|解答する
+Testemunha · Eu estava no museu quando a peça sumiu. O que quer saber?|Witness · I was at the museum when the object disappeared. What would you like to know?|目撃者 · 品物が消えたとき、私は博物館にいました。何が知りたいですか？
+Escolha uma opção|Select an option|選択してください
+Perguntas restantes · {n}|Questions left · {n}|残りの質問 · {n}
+Não me lembro disso. Pode perguntar sobre a peça ou a sala?|I don’t remember that. Could you ask about the object or the room?|覚えていません。品物か部屋について質問してもらえますか？
+A testemunha está respondendo…|The witness is answering…|目撃者が答えています…
+Testemunha|Witness|目撃者
+Agora escolha o objeto e a sala.|Now choose the object and the room.|品物と部屋を選んでください。
+Sem resposta. Confira o Ollama e tente novamente. Você manteve a pergunta.|No reply. Check Ollama and try again. You still have the same number of questions.|応答がありません。Ollamaを確認して再試行してください。質問回数は減っていません。
+Caso resolvido!|Case solved!|事件解決！
+O palpite estava incorreto.|Incorrect guess.|残念、不正解です。
 Idioma da interface|Interface language|表示言語
 O novo idioma será aplicado ao reabrir o aplicativo.|The new language will apply when you reopen the app.|アプリを再起動すると新しい言語が適用されます。
 Buscar conversas...|Search chats…|チャットを検索…

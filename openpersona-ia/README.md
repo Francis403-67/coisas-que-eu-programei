@@ -80,6 +80,8 @@ O tabuleiro valida os lances, incluindo roque, promoção e en passant. O modelo
 
 Em **Ferramentas → Estação em Dupla**, combine o símbolo do seu mapa com a cor informada pelo copiloto de IA para abrir três passagens e encontrar a saída.
 
+Em **Ferramentas → Museu das Coisas Perdidas**, escolha um dos três casos e faça até cinco perguntas à testemunha interpretada pelo modelo local. Use as pistas para identificar o objeto e a sala em um único palpite.
+
 ## Testes
 
 ```bash

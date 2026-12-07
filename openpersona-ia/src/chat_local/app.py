@@ -408,6 +408,7 @@ class MainWindow(QMainWindow):
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Xadrez"), self.open_chess)
         tools_menu.addAction(tr("Estação em Dupla"), self.open_coop_game)
+        tools_menu.addAction(tr("Museu das Coisas Perdidas"), self.open_museum)
         tools_button.setMenu(tools_menu)
         model_layout.addWidget(tools_button)
         self.simple_mode_button = QPushButton(tr("Modo simples"))
@@ -669,13 +670,21 @@ class MainWindow(QMainWindow):
     def open_coop_game(self):
         from chat_local.coop_game import CoopGameDialog
 
+        self.open_model_game(CoopGameDialog, tr("Estação em Dupla"))
+
+    def open_museum(self):
+        from chat_local.museum import MuseumDialog
+
+        self.open_model_game(MuseumDialog, tr("Museu das Coisas Perdidas"))
+
+    def open_model_game(self, dialog_type, title):
         model = self.model_combo.currentText()
         if model not in self.installed_models:
             QMessageBox.information(
-                self, tr("Estação em Dupla"), tr("Selecione um modelo instalado para jogar."),
+                self, title, tr("Selecione um modelo instalado para jogar."),
             )
             return
-        dialog = CoopGameDialog(self, self.ollama, model)
+        dialog = dialog_type(self, self.ollama, model)
         try:
             dialog.exec()
         finally:

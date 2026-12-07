@@ -79,6 +79,8 @@ The board validates moves, including castling, promotion, and en passant. The mo
 
 In **Tools → Station Co-op**, match the symbol on your map with the color reported by your AI copilot to open three passages and find the exit.
 
+In **Tools → Museum of Lost Things**, choose one of three cases and ask the local AI witness up to five questions. Use the clues to identify the object and room in one guess.
+
 ## Tests
 
 ```bash
