@@ -462,6 +462,32 @@ Compartilhe o símbolo do seu mapa para liberar as portas.|Share your map symbol
 Pergunte a cor ao copiloto e compartilhe o símbolo do seu mapa.|Ask your copilot for the color and share your map symbol.|相棒に色を聞き、地図の記号を共有してください。
 Guardar para revisar|Save for review|復習用に保存
 Pergunta guardada para revisar depois.|Question saved for later review.|後で復習できるよう問題を保存しました。
+Ilha das Engrenagens|Gear Island|歯車の島
+Lua|Moon|月
+Faísca|Spark|火花
+Peça já usada|Piece already used|使用済みの部品
+Suas peças|Your pieces|あなたの部品
+Peças da IA|AI pieces|AIの部品
+Reiniciar fase|Restart stage|ステージをやり直す
+Fase {stage} de {total} · Encaixes {placed}/{length}|Stage {stage} of {total} · Connections {placed}/{length}|ステージ {stage}/{total} · 接続 {placed}/{length}
+Ponta da montagem: {tip} · Meta: {goal}|Current end: {tip} · Goal: {goal}|現在の端：{tip} · 目標：{goal}
+Próxima fase|Next stage|次のステージ
+Jogar novamente|Play again|もう一度遊ぶ
+Máquina pronta! Vocês completaram as três fases.|Machine assembled! You completed all three stages together.|機械が完成しました！協力して3つのステージをクリアしました。
+Montagem concluída!|Assembly complete!|組み立て完了！
+Sem saída em {symbol}. Reinicie a fase para tentar outro caminho.|No way forward from {symbol}. Restart the stage to try a different path.|{symbol} から先に進めません。ステージをやり直して別のルートを試してください。
+A IA está escolhendo uma peça…|The AI is choosing a piece…|AIが部品を選んでいます…
+A IA não retornou uma jogada válida. Tente de novo.|The AI did not return a valid move. Try again.|AIから有効な手が返りませんでした。もう一度試してください。
+Sua vez. Escolha uma peça que encaixe na ponta.|Your turn. Choose a piece that fits the current end.|あなたの番です。端に合う部品を選んでください。
+Tentar de novo|Try again|もう一度試す
+Fácil usa só as peças da solução. Normal e Difícil acrescentam caminhos sem saída.|Easy uses only the pieces needed to solve the puzzle. Normal and Hard add dead ends.|かんたんでは解答に必要な部品のみを使います。ふつうとむずかしいでは行き止まりのルートが追加されます。
+Modelo para os jogos|Game model|ゲーム用モデル
+Dispute uma partida de xadrez contra a IA.|Play a game of chess against the AI.|AIとチェスで対局します。
+Combine pistas com o copiloto para abrir as portas.|Share clues with your copilot to open the doors.|相棒と手がかりを合わせて扉を開けます。
+Faça perguntas à testemunha e descubra o objeto e a sala.|Question the witness to find the missing object and its room.|目撃者に質問して、なくなった品物と部屋を特定します。
+Monte uma máquina em turnos, combinando símbolos com a IA.|Take turns with the AI to build a machine by matching symbols.|AIと交互に記号を合わせて機械を組み立てます。
+Jogar|Play|プレイ
+Jogar {game}|Play {game}|{game} をプレイ
 """.strip().splitlines()
     )
 }

@@ -75,13 +75,13 @@ Changes appear as you make them. Select **Save**, **Cancel**, or **Restore defau
 
 Choose a **Difficulty** and select **New game** to apply it. In Chess, Easy gives the AI up to three randomly selected legal moves. Normal gives it every legal move, and Hard considers the player's next reply when shortlisting moves.
 
-Open **Tools → Chess** to play against a local Ollama model. Choose the model, then use **Play as** and **New game** to play as Black. Click a piece and then a highlighted square to move.
+Open **Games → Chess** to play against a local Ollama model. Choose the model, then use **Play as** and **New game** to play as Black. Click a piece and then a highlighted square to move.
 
 The board validates moves, including castling, promotion, and en passant. The model receives the current position and legal moves. If it returns an invalid move, select **Retry move**. The game stays available while the app is open.
 
-In **Tools → Station Co-op**, match the symbol on your map with the color reported by your AI copilot to open three passages and find the exit. Each sector has 4 doors on Easy, 9 on Normal, or 16 on Hard, with 2, 3, or 4 distinct shapes and colors respectively. The copilot’s chance of reporting the wrong color in each sector is 0% on Easy, 25% on Normal, and 50% on Hard. The game reveals the lie when you open the correct door.
+In **Games → Station Co-op**, match the symbol on your map with the color reported by your AI copilot to open three passages and find the exit. Each sector has 4 doors on Easy, 9 on Normal, or 16 on Hard, with 2, 3, or 4 distinct shapes and colors respectively. The copilot’s chance of reporting the wrong color in each sector is 0% on Easy, 25% on Normal, and 50% on Hard. The game reveals the lie when you open the correct door.
 
-In **Tools → Museum of Lost Things**, choose one of three cases and ask the local AI witness up to seven questions on Easy, five on Normal, or three on Hard. Use the clues to identify the object and room in one guess.
+In **Games → Museum of Lost Things**, choose one of three cases and ask the local AI witness up to seven questions on Easy, five on Normal, or three on Hard. Use the clues to identify the object and room in one guess.
 
 ## Tests
 

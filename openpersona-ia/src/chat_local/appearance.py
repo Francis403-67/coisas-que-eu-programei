@@ -186,7 +186,14 @@ def window_styles(settings: dict[str, str]) -> str:
     return theme_styles + dialog_styles + f"""
         QPushButton {{ padding: {padding}px 10px; }}
         QWidget#chatSidebar QPushButton {{ padding: {min(padding, 5)}px 10px; }}
-        QPushButton#sendButton:enabled, QPushButton#newChatButton:enabled {{
+        QTabWidget#mainTabs::pane {{ background: transparent; border: 0; }}
+        QWidget#gameCard {{
+            background-color: {surface};
+            border: 1px solid {border};
+            border-radius: 8px;
+        }}
+        QPushButton#sendButton:enabled, QPushButton#newChatButton:enabled,
+        QPushButton#playGameButton:enabled {{
             background-color: {highlight};
             color: {highlight_text};
             border: 1px solid {highlight};

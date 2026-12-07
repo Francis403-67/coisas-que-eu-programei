@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -53,6 +54,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QInputDialog,
     QSpinBox,
+    QTabWidget,
     QTextBrowser,
     QTextEdit,
     QVBoxLayout,
@@ -334,7 +336,15 @@ class MainWindow(QMainWindow):
         root = AppearanceRoot()
         self.setCentralWidget(root)
         self.root_widget = root
-        layout = QHBoxLayout(root)
+        root_layout = QVBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("mainTabs")
+        self.tabs.setDocumentMode(True)
+        root_layout.addWidget(self.tabs)
+        self.chat_tab = QWidget()
+        self.tabs.addTab(self.chat_tab, tr("Chat"))
+        layout = QHBoxLayout(self.chat_tab)
         self.columns = layout
 
         sidebar_panel = QWidget()
@@ -417,10 +427,6 @@ class MainWindow(QMainWindow):
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Exportar backup completo"), self.export_full_backup)
         tools_menu.addAction(tr("Importar backup"), self.import_full_backup)
-        tools_menu.addSeparator()
-        tools_menu.addAction(tr("Xadrez"), self.open_chess)
-        tools_menu.addAction(tr("Estação em Dupla"), self.open_coop_game)
-        tools_menu.addAction(tr("Museu das Coisas Perdidas"), self.open_museum)
         tools_button.setMenu(tools_menu)
         model_layout.addWidget(tools_button)
         self.simple_mode_button = QPushButton(tr("Modo simples"))
@@ -601,6 +607,8 @@ class MainWindow(QMainWindow):
         self.content_layout = content
         self.chat_layout = chat_layout
 
+        self.games_tab = self.build_games_tab()
+        self.tabs.addTab(self.games_tab, tr("Jogos"))
         self.apply_appearance()
         self.apply_simple_mode()
         self.load_models()
@@ -686,6 +694,71 @@ class MainWindow(QMainWindow):
         self.persona_panel.setVisible(not self.simple_mode and self.persona_toggle.isChecked())
         self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
 
+    def build_games_tab(self):
+        page = QWidget()
+        self.games_layout = QVBoxLayout(page)
+        model_row = QHBoxLayout()
+        model_label = QLabel(tr("Modelo para os jogos"))
+        self.games_model_combo = QComboBox()
+        model_label.setBuddy(self.games_model_combo)
+        self.games_model_combo.setAccessibleName(model_label.text())
+        self.games_model_combo.setPlaceholderText(tr("Nenhum modelo instalado."))
+        model_row.addWidget(model_label)
+        model_row.addWidget(self.games_model_combo, 1)
+        manage = QPushButton(tr("Gerenciar modelos"))
+        manage.clicked.connect(lambda: self.open_model_manager())
+        model_row.addWidget(manage)
+        self.games_layout.addLayout(model_row)
+
+        games = (
+            ("Xadrez", "Dispute uma partida de xadrez contra a IA.", self.open_chess),
+            ("Estação em Dupla", "Combine pistas com o copiloto para abrir as portas.", self.open_coop_game),
+            ("Museu das Coisas Perdidas", "Faça perguntas à testemunha e descubra o objeto e a sala.", self.open_museum),
+            ("Ilha das Engrenagens", "Monte uma máquina em turnos, combinando símbolos com a IA.", self.open_gear_game),
+        )
+        self.games_grid = QGridLayout()
+        for index, (name, description, launch) in enumerate(games):
+            card = QWidget()
+            card.setObjectName("gameCard")
+            card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(16, 14, 16, 14)
+            card.setMinimumHeight(136)
+            title = QLabel(tr(name))
+            title_font = title.font()
+            title_font.setPointSize(title_font.pointSize() + 3)
+            title_font.setBold(True)
+            title.setFont(title_font)
+            title.setWordWrap(True)
+            card_layout.addWidget(title)
+            details = QLabel(tr(description))
+            details.setWordWrap(True)
+            card_layout.addWidget(details)
+            card_layout.addStretch()
+            play = QPushButton(tr("Jogar"))
+            play.setObjectName("playGameButton")
+            play.setAccessibleName(tr("Jogar {game}").format(game=tr(name)))
+            play.clicked.connect(launch)
+            card_layout.addWidget(play, alignment=Qt.AlignmentFlag.AlignLeft)
+            self.games_grid.addWidget(card, index // 2, index % 2)
+        self.games_grid.setColumnStretch(0, 1)
+        self.games_grid.setColumnStretch(1, 1)
+        self.games_layout.addLayout(self.games_grid)
+        self.games_layout.addStretch()
+        return page
+
+    def update_games_models(self):
+        selected = self.games_model_combo.currentText() or self.model_combo.currentText()
+        self.games_model_combo.clear()
+        self.games_model_combo.addItems(self.installed_models)
+        if selected in self.installed_models:
+            self.games_model_combo.setCurrentText(selected)
+
+    def selected_game_model(self):
+        if self.tabs.currentWidget() is self.games_tab:
+            return self.games_model_combo.currentText()
+        return self.model_combo.currentText()
+
     def open_coop_game(self):
         from chat_local.coop_game import CoopGameDialog
 
@@ -696,8 +769,13 @@ class MainWindow(QMainWindow):
 
         self.open_model_game(MuseumDialog, tr("Museu das Coisas Perdidas"))
 
+    def open_gear_game(self):
+        from chat_local.gear_game import GearGameDialog
+
+        self.open_model_game(GearGameDialog, tr("Ilha das Engrenagens"))
+
     def open_model_game(self, dialog_type, title):
-        model = self.model_combo.currentText()
+        model = self.selected_game_model()
         if model not in self.installed_models:
             QMessageBox.information(
                 self, title, tr("Selecione um modelo instalado para jogar."),
@@ -710,6 +788,10 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def open_chess(self):
+        model = self.selected_game_model()
+        if self.tabs.currentWidget() is self.games_tab and not model:
+            QMessageBox.information(self, tr("Xadrez"), tr("Selecione um modelo instalado para jogar."))
+            return
         if self.chess_dialog is None:
             try:
                 from chat_local.chess_game import ChessDialog
@@ -721,8 +803,13 @@ class MainWindow(QMainWindow):
                     tr("O tabuleiro precisa do Chessnut. Reinstale as dependências com pip install -e ."),
                 )
                 return
-            models = [self.model_combo.itemText(index) for index in range(self.model_combo.count())]
-            self.chess_dialog = ChessDialog(self, self.ollama, models, self.model_combo.currentText())
+            self.chess_dialog = ChessDialog(self, self.ollama, self.installed_models, model)
+        elif self.tabs.currentWidget() is self.games_tab and not self.chess_dialog.waiting:
+            with QSignalBlocker(self.chess_dialog.models):
+                self.chess_dialog.models.clear()
+                self.chess_dialog.models.addItems(self.installed_models)
+                self.chess_dialog.models.setCurrentText(model)
+            self.chess_dialog.refresh_board()
         self.chess_dialog.show()
         self.chess_dialog.raise_()
         self.chess_dialog.activateWindow()
@@ -771,6 +858,9 @@ class MainWindow(QMainWindow):
         self.sidebar_layout.setSpacing(min(spacing, 6))
         self.content_layout.setSpacing(spacing)
         self.chat_layout.setSpacing(spacing)
+        self.games_layout.setContentsMargins(margin, margin, margin, margin)
+        self.games_layout.setSpacing(spacing)
+        self.games_grid.setSpacing(spacing)
         self.chat_list.setIconSize(QSize(icon_size, icon_size))
         self.composer_height = editor_height
         self.fit_composer_height()
@@ -835,6 +925,7 @@ class MainWindow(QMainWindow):
                         self.model_combo.addItem(selected)
                     if selected:
                         self.model_combo.setCurrentText(selected)
+                self.update_games_models()
                 self.update_welcome()
                 self.status_label.clear()
                 return names
@@ -852,6 +943,7 @@ class MainWindow(QMainWindow):
         except OllamaError as exc:
             self.ollama_unreachable = True
             self.status_label.setText(tr(str(exc)))
+        self.update_games_models()
         self.update_welcome()
 
     def open_model_activity(self, study, source=""):
