@@ -338,6 +338,12 @@ Envie ou limpe o rascunho e os anexos antes de criar uma ramificação.|Send or 
 Não foi possível criar a ramificação.|Could not create the branch.|分岐を作成できませんでした。
 O modelo {model} está indisponível. Escolha outro ou abra Gerenciar modelos.|The model {model} is unavailable. Choose another model or open Manage models.|モデル {model} は利用できません。別のモデルを選ぶか、「モデルを管理」を開いてください。
 Ramificação criada.|Branch created.|分岐を作成しました。
+Modo leve…|Light mode…|軽量モード…
+Configurar modo leve|Configure light mode|軽量モードの設定
+Ativar modo leve no chat|Enable light mode in chat|チャットで軽量モードを有効にする
+Contexto (tokens)|Context (tokens)|コンテキスト（トークン）
+Resposta máxima (tokens)|Maximum reply (tokens)|回答の上限（トークン）
+Um contexto menor pode economizar memória, mas deixa menos histórico disponível ao modelo. Um limite menor de resposta pode fazer o texto terminar mais cedo.|A smaller context can save memory but makes less chat history available to the model. A lower reply limit can end the response sooner.|コンテキストを小さくするとメモリを節約できますが、モデルが参照できる履歴が少なくなります。回答の上限を下げると、文章が早く終わる場合があります。
 """.strip().splitlines()
     )
 }

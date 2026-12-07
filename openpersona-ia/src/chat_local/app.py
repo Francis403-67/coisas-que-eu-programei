@@ -161,6 +161,8 @@ class ChatWorker(QObject):
         temperature: float,
         fast_mode: bool = False,
         block_repetitive_thinking: bool = True,
+        *,
+        token_limits: dict[str, int] | None = None,
     ):
         super().__init__()
         self.client = client
@@ -169,6 +171,7 @@ class ChatWorker(QObject):
         self.temperature = temperature
         self.fast_mode = fast_mode
         self.block_repetitive_thinking = block_repetitive_thinking
+        self.token_limits = token_limits or {}
         self._cancel_event = Event()
         self._cancel_reason = ""
 
@@ -188,7 +191,7 @@ class ChatWorker(QObject):
         last_thinking_check = 0
         has_answer = False
         events = self.client.stream_chat_events(
-            self.model, self.messages, self.temperature, self._cancel_event, think=think,
+            self.model, self.messages, self.temperature, self._cancel_event, think=think, **self.token_limits,
         )
         with closing(events):
             for event_type, chunk in events:
@@ -396,6 +399,7 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(tr("Aparência"), self.open_appearance_settings)
         tools_menu.addAction(tr("Idioma da interface"), self.choose_interface_language)
         tools_menu.addAction(tr("Configurar voz"), self.open_voice_settings)
+        tools_menu.addAction(tr("Modo leve…"), self.open_light_mode_settings)
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Exportar backup completo"), self.export_full_backup)
         tools_menu.addAction(tr("Importar backup"), self.import_full_backup)
@@ -581,6 +585,51 @@ class MainWindow(QMainWindow):
         self.apply_simple_mode()
         self.load_models()
         self.load_chats()
+
+    def open_light_mode_settings(self):
+        enabled, context, reply = self.database.get_light_mode()
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("Configurar modo leve"))
+        dialog.setMinimumWidth(410)
+        layout = QVBoxLayout(dialog)
+        toggle = QCheckBox(tr("Ativar modo leve no chat"))
+        toggle.setChecked(enabled)
+        layout.addWidget(toggle)
+        fields = QWidget()
+        form = QFormLayout(fields)
+
+        context_limit = QSpinBox()
+        context_limit.setRange(512, 16384)
+        context_limit.setSingleStep(512)
+        context_limit.setValue(context)
+        form.addRow(tr("Contexto (tokens)"), context_limit)
+        reply_limit = QSpinBox()
+        reply_limit.setRange(32, 4096)
+        reply_limit.setSingleStep(32)
+        reply_limit.setValue(reply)
+        form.addRow(tr("Resposta máxima (tokens)"), reply_limit)
+        layout.addWidget(fields)
+
+        explanation = QLabel(tr(
+            "Um contexto menor pode economizar memória, mas deixa menos histórico disponível ao modelo. "
+            "Um limite menor de resposta pode fazer o texto terminar mais cedo."
+        ))
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("Salvar"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.database.save_light_mode(toggle.isChecked(), context_limit.value(), reply_limit.value())
+        finally:
+            dialog.deleteLater()
 
     def choose_interface_language(self):
         current = saved_language()
@@ -2134,6 +2183,8 @@ class MainWindow(QMainWindow):
 
         self.continuing_message_id = continuing_message_id
         self.regenerating_message_id = regenerating_message_id
+        light_mode, context, reply = self.database.get_light_mode()
+        limits = {"context_tokens": context, "reply_tokens": reply} if light_mode else None
         self.worker_thread = QThread()
         self.worker = ChatWorker(
             self.ollama,
@@ -2142,6 +2193,7 @@ class MainWindow(QMainWindow):
             self.temperature_edit.value(),
             self.fast_mode,
             self.block_repetitive_thinking,
+            token_limits=limits,
         )
         self.worker.moveToThread(self.worker_thread)
         self.worker_thread.finished.connect(self.worker.deleteLater)

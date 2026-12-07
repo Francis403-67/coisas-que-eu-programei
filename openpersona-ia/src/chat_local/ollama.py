@@ -140,6 +140,8 @@ class OllamaClient:
         think: bool | None = None,
         *,
         timeout: float = 300,
+        context_tokens: int | None = None,
+        reply_tokens: int | None = None,
     ) -> Generator[tuple[str, str], None, None]:
         if cancel_event is not None and cancel_event.is_set():
             return
@@ -149,6 +151,10 @@ class OllamaClient:
             "stream": True,
             "options": {"temperature": temperature},
         }
+        if context_tokens is not None:
+            payload["options"]["num_ctx"] = context_tokens
+        if reply_tokens is not None:
+            payload["options"]["num_predict"] = reply_tokens
         if think is not None:
             payload["think"] = think
         req = self._chat_request(payload)

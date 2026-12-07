@@ -204,6 +204,30 @@ class Database:
         )
         self.connection.commit()
 
+    def get_light_mode(self) -> tuple[bool, int, int]:
+        values = dict(self.connection.execute(
+            """
+            SELECT key, value FROM settings
+            WHERE key IN ('light_mode_enabled', 'light_mode_context', 'light_mode_reply')
+            """
+        ))
+        return (
+            values.get("light_mode_enabled") == "1",
+            int(values.get("light_mode_context", "2048")),
+            int(values.get("light_mode_reply", "256")),
+        )
+
+    def save_light_mode(self, enabled: bool, context: int, reply: int):
+        with self.connection:
+            self.connection.executemany(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (
+                    ("light_mode_enabled", "1" if enabled else "0"),
+                    ("light_mode_context", str(context)),
+                    ("light_mode_reply", str(reply)),
+                ),
+            )
+
     def get_voice_settings(self) -> dict[str, str]:
         settings = DEFAULT_VOICE_SETTINGS.copy()
         rows = self.connection.execute(
