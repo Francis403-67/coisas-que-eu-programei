@@ -50,6 +50,7 @@ Abra **Ferramentas → Idioma da interface**, escolha português, inglês ou jap
 - Respostas em Markdown com ações para copiar, ouvir e copiar código. A regeneração preserva a resposta anterior até a nova terminar com sucesso.
 - Anexos com miniaturas e remoção individual. Use o seletor de arquivos, cole uma imagem ou arraste arquivos para o campo de mensagem. A exportação de conversas pode ser feita em Markdown ou texto.
 - Leitura de respostas com vozes instaladas, voz por persona e opção de leitura automática.
+- Em **Pedir à IA**, fixe ou desafixe uma resposta concluída. Em **Conversa → Respostas fixadas**, escolha uma resposta para voltar a ela, mesmo depois de reabrir o aplicativo.
 - **Pedir à IA** oferece atalhos para resumir, explicar ou dar um exemplo. **Criar ramificação** abre outro chat com o histórico até a resposta escolhida.
 - Modo simples para manter à vista o histórico, a seleção de modelo e a área de conversa.
 

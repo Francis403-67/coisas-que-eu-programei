@@ -50,6 +50,7 @@ Open **Tools → Interface language**, choose Portuguese, English, or Japanese, 
 - Image attachments with thumbnails and individual removal. Choose files, paste an image, or drag files into the message field. Chats can be exported as Markdown or plain text.
 - Read replies aloud using installed voices. Set a voice per persona or enable automatic reading.
 - **Ask AI** offers shortcuts to summarize, explain more clearly, or give an example. **Create branch** opens another chat with the history up to the selected reply.
+- Use **Ask AI** to pin or unpin a completed response. Select it under **Chat → Pinned responses** to return to it, even after restarting the app.
 - Simple mode keeps the chat list, model selector, and conversation area in view.
 
 ### Generation

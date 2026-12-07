@@ -331,6 +331,12 @@ Empate pela regra dos 75 lances.|Draw by the 75-move rule.|75手ルールで引�
 Empate por material insuficiente.|Draw by insufficient material.|戦力不足で引き分けです。
 Xeque-mate. As brancas venceram.|Checkmate. White wins.|チェックメイト。白の勝ちです。
 Xeque-mate. As pretas venceram.|Checkmate. Black wins.|チェックメイト。黒の勝ちです。
+Fixar resposta|Pin response|回答を固定
+Desafixar resposta|Unpin response|回答の固定を解除
+Respostas fixadas|Pinned responses|固定した回答
+Nenhuma resposta fixada neste chat.|No pinned responses in this chat.|このチャットに固定した回答はありません。
+Resposta fixada.|Response pinned.|回答を固定しました。
+Resposta desafixada.|Response unpinned.|回答の固定を解除しました。
 Criar ramificação|Create branch|分岐を作成
 Ramificação de: {title}|Branch of: {title}|分岐元：{title}
 Aguarde ou pare a geração antes de criar uma ramificação.|Wait for generation to finish or stop it before creating a branch.|生成が終わるまで待つか、停止してから分岐を作成してください。

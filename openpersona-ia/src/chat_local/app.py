@@ -356,6 +356,8 @@ class MainWindow(QMainWindow):
         conversation_menu.addAction(tr("Criar atalho na Área de Trabalho"), self.create_desktop_shortcut)
         conversation_menu.addAction(tr("Exportar conversa"), self.export_current_chat)
         conversation_menu.addSeparator()
+        self.pins_menu = conversation_menu.addMenu(tr("Respostas fixadas"))
+        self.pins_menu.aboutToShow.connect(self.populate_pins)
         conversation_menu.addAction(tr("Copiar última resposta"), self.copy_last_response)
         conversation_menu.addAction(tr("Ouvir última resposta"), self.speak_last_response)
         conversation_menu.addAction(tr("Regenerar resposta"), self.regenerate_response)
@@ -1158,6 +1160,7 @@ class MainWindow(QMainWindow):
         thinking_was_open = keep_thinking_open and self.thinking_toggle.isChecked()
         messages = self.database.list_messages(self.chat_id)
         self.messages_edit.clear()
+        self.message_positions = {}
         latest_thinking = ""
         for message in messages:
             self.append_message(
@@ -1947,6 +1950,8 @@ class MainWindow(QMainWindow):
         if role == "assistant" and interrupted:
             label = tr("IA (geração interrompida)")
         self.messages_edit.append(f"<b>{label}:</b>")
+        if message_id is not None:
+            self.message_positions[message_id] = self.messages_edit.document().lastBlock().position()
         if role == "assistant" and content:
             markdown = QTextDocument()
             markdown.setMarkdown(content, MARKDOWN_FEATURES)
@@ -1998,6 +2003,31 @@ class MainWindow(QMainWindow):
             block = block.next()
         return "\n".join(lines).rstrip("\n")
 
+    def populate_pins(self):
+        self.pins_menu.clear()
+        for message in self.database.list_messages(self.chat_id):
+            if not message["pinned"]:
+                continue
+            preview = " ".join(message["content"].split())
+            if len(preview) > 64:
+                preview = preview[:63] + "…"
+            action = self.pins_menu.addAction(preview.replace("&", "&&"))
+            action.triggered.connect(
+                lambda checked=False, mid=message["id"]: self.jump_to_message(mid)
+            )
+        if self.pins_menu.isEmpty():
+            self.pins_menu.addAction(tr("Nenhuma resposta fixada neste chat.")).setEnabled(False)
+
+    def jump_to_message(self, message_id):
+        position = self.message_positions.get(message_id)
+        if position is None:
+            return
+        cursor = self.messages_edit.textCursor()
+        cursor.setPosition(position)
+        self.messages_edit.setTextCursor(cursor)
+        bar = self.messages_edit.verticalScrollBar()
+        bar.setValue(bar.value() + self.messages_edit.cursorRect().top())
+
     def handle_message_action(self, url: QUrl):
         if url.scheme() != "chat-action" or url.host() != self.message_action_token:
             return
@@ -2017,6 +2047,8 @@ class MainWindow(QMainWindow):
                 for key, (label, _) in FOLLOW_UPS.items():
                     actions[menu.addAction(tr(label))] = key
                 menu.addSeparator()
+            label = tr("Desafixar resposta") if message["pinned"] else tr("Fixar resposta")
+            actions[menu.addAction(label)] = "toggle-pin"
             actions[menu.addAction(tr("Criar ramificação"))] = "branch"
             chosen = menu.exec(QCursor.pos())
             menu.deleteLater()
@@ -2024,6 +2056,12 @@ class MainWindow(QMainWindow):
                 self.handle_message_action(
                     QUrl(f"chat-action://{self.message_action_token}/{actions[chosen]}/{message_id}")
                 )
+            return
+        if action == "toggle-pin":
+            if not message["interrupted"] and message["content"].strip():
+                pinned = not message["pinned"]
+                self.database.set_pinned(self.chat_id, message["id"], pinned)
+                self.status_label.setText(tr("Resposta fixada.") if pinned else tr("Resposta desafixada."))
             return
         if action == "branch":
             if message["content"].strip() and not message["interrupted"]:

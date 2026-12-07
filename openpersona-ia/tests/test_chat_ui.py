@@ -1101,3 +1101,33 @@ def test_branch_from_old_response_preserves_source_and_attachments(tmp_path, mon
         window.close()
         window.deleteLater()
         app.processEvents()
+
+
+def test_pinned_response_navigation_and_reopen(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "pins.sqlite3"
+    monkeypatch.setattr(app_module, "Database", lambda _: Database(path))
+    monkeypatch.setattr(app_module.OllamaClient, "list_models", lambda _: ["local"])
+    window = app_module.MainWindow()
+    try:
+        db = window.database
+        chat = db.create_chat("Notas", "local", "", temperature=0.4)
+        db.add_message(chat, "user", "Pergunta")
+        mid = db.add_message(chat, "assistant", "Minha resposta")
+        db.add_message(chat, "user", "Outra pergunta")
+        window.load_chats()
+        url = QUrl(f"chat-action://{window.message_action_token}/toggle-pin/{mid}")
+        window.handle_message_action(url)
+        reopened = Database(path)
+        assert reopened.list_messages(chat)[1]["pinned"]
+        reopened.close()
+        window.populate_pins()
+        action, = window.pins_menu.actions()
+        assert action.text() == "Minha resposta"
+        action.trigger()
+        assert window.messages_edit.textCursor().block().text().startswith("IA")
+        window.handle_message_action(url)
+        window.populate_pins()
+        assert not window.pins_menu.actions()[0].isEnabled()
+    finally:
+        window.close()

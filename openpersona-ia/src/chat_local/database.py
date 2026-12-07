@@ -121,6 +121,10 @@ class Database:
             row["name"]
             for row in self.connection.execute("PRAGMA table_info(messages)")
         }
+        if "pinned" not in message_columns:
+            self.connection.execute(
+                "ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
+            )
         if "image_paths" not in message_columns:
             self.connection.execute(
                 "ALTER TABLE messages ADD COLUMN image_paths TEXT NOT NULL DEFAULT '[]'"
@@ -213,7 +217,7 @@ class Database:
         ))
         return (
             values.get("light_mode_enabled") == "1",
-            int(values.get("light_mode_context", "2048")),
+            int(values.get("light_mode_context", "3072")),
             int(values.get("light_mode_reply", "256")),
         )
 
@@ -628,6 +632,14 @@ class Database:
                     settings.items(),
                 )
         return len(chats)
+
+    def set_pinned(self, chat_id: int, message_id: int, pinned: bool):
+        with self.connection:
+            self.connection.execute(
+                "UPDATE messages SET pinned = ? WHERE chat_id = ? AND id = ? "
+                "AND role = 'assistant' AND interrupted = 0 AND trim(content) != ''",
+                (pinned, chat_id, message_id),
+            )
 
     def list_messages(self, chat_id: int) -> list[sqlite3.Row]:
         return list(
