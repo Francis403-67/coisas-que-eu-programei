@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -19,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from chat_local.i18n import tr
-from chat_local.database import DEFAULT_APPEARANCE_SETTINGS
+from chat_local.database import APPEARANCE_OPTIONS, DEFAULT_APPEARANCE_SETTINGS
 
 
 THEMES = {
@@ -357,8 +360,57 @@ class AppearanceDialog(ThemedDialog):
         reset.clicked.connect(lambda: self.load_settings(DEFAULT_APPEARANCE_SETTINGS))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        theme_actions = QHBoxLayout()
+        for label, action in (("Importar tema", self.import_theme), ("Exportar tema", self.export_theme)):
+            button = QPushButton(tr(label))
+            button.clicked.connect(action)
+            theme_actions.addWidget(button)
+        layout.addLayout(theme_actions)
         layout.addWidget(buttons)
         self.load_settings(settings)
+
+    def import_theme(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr("Importar tema"), "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            file = Path(path)
+            if file.stat().st_size > 65536:
+                raise ValueError
+            data = json.loads(file.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("format") != "openpersona-theme-1":
+                raise ValueError
+            settings = data.get("appearance")
+            fields = DEFAULT_APPEARANCE_SETTINGS.keys() - {"background_image"}
+            if not isinstance(settings, dict) or not all(isinstance(settings.get(key), str) for key in fields):
+                raise ValueError
+            if (
+                any(settings[key] not in options for key, options in APPEARANCE_OPTIONS.items())
+                or not QColor(settings["accent_color"]).isValid()
+                or not 10 <= int(settings["font_size"]) <= 24
+                or not 0 <= int(settings["background_opacity"]) <= 100
+            ):
+                raise ValueError
+            self.load_settings({**{key: settings[key] for key in fields},
+                                "background_image": self.background_path.text()})
+        except (OSError, ValueError):
+            QMessageBox.warning(self, tr("Importar tema"), tr("Não foi possível ler o arquivo de tema."))
+
+    def export_theme(self):
+        path, _ = QFileDialog.getSaveFileName(self, tr("Exportar tema"), "tema.json", "JSON (*.json)")
+        if not path:
+            return
+        settings = self.values()
+        settings.pop("background_image")
+        try:
+            if not path.lower().endswith(".json"):
+                path += ".json"
+            Path(path).write_text(
+                json.dumps({"format": "openpersona-theme-1", "appearance": settings}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            QMessageBox.warning(self, tr("Exportar tema"), tr("Não foi possível salvar o arquivo de tema."))
 
     def choice(self, form: QFormLayout, label: str, options: list[tuple[str, str]]) -> QComboBox:
         combo = QComboBox()

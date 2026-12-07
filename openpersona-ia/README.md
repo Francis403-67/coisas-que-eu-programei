@@ -116,6 +116,18 @@ Remove-Item Env:QT_QPA_PLATFORM
 Conversas, preferências e anexos ficam em `~/.local/share/chat-local/` no Linux e em `%LOCALAPPDATA%\OPENpersona.ia` no Windows. O Qt guarda o idioma da interface nas configurações do usuário. As mensagens são enviadas ao serviço Ollama local;
 este aplicativo não usa uma API remota.
 
+## Personalização
+
+- Abra **Persona → Editor avançado de persona** para ajustar personalidade, comportamento e estilo. As instruções podem ser salvas na biblioteca de personas.
+- Escolha um GIF como ícone da IA e marque **Animar avatar** para exibi-lo durante a conversa.
+- Em **Ferramentas → Aparência**, importe ou exporte um tema JSON. O arquivo inclui cores, fonte e layout. Imagens de fundo podem ser transferidas pelo backup completo.
+- Na tela inicial, abra **Organizar atalhos**. Marque os atalhos que deseja exibir e arraste para mudar a ordem.
+- Para criar uma extensão de prompt, coloque um JSON em `~/.local/share/chat-local/extensions/` no Linux ou `%LOCALAPPDATA%\OPENpersona.ia\extensions` no Windows e reabra o app. O nome aparece como atalho e o texto entra no campo de mensagem para revisão.
+
+```json
+{"version": 1, "name": "Revisar texto", "prompt": "Ajude-me a revisar o texto a seguir."}
+```
+
 ## Uso responsável
 
 O OPENpersona.ia foi criado como uma ferramenta local de inteligência artificial, com foco em personalização e usos gerais, como conversação, estudos e auxílio à programação.

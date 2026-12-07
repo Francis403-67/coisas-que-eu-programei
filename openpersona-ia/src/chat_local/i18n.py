@@ -76,6 +76,17 @@ A dificuldade vale a partir da próxima partida.|Difficulty applies when you sta
 Fácil oferece até três lances sorteados à IA. Difícil considera a resposta do adversário.|Easy gives the AI up to three randomly selected moves. Hard considers the opponent's reply.|かんたんでは候補をランダムに最大3手選びます。むずかしいでは相手の応手も考慮します。
 Portas por setor · Fácil 4, Normal 9, Difícil 16.|Doors per sector · Easy 4, Normal 9, Hard 16.|区画ごとの扉の数 · かんたん4、ふつう9、むずかしい16。
 Limite de perguntas · Fácil 7, Normal 5, Difícil 3.|Question limit · Easy 7, Normal 5, Hard 3.|質問回数 · かんたん7回、ふつう5回、むずかしい3回。
+Editor avançado de persona|Advanced persona editor|ペルソナ詳細編集
+Personalidade|Personality|性格
+Comportamento|Behavior|振る舞い
+Estilo de resposta|Response style|回答スタイル
+Animar avatar|Animate avatar|アバターを動かす
+Avatares (*.png *.jpg *.jpeg *.bmp *.webp *.gif)|Avatars (*.png *.jpg *.jpeg *.bmp *.webp *.gif)|アバター (*.png *.jpg *.jpeg *.bmp *.webp *.gif)
+Organizar atalhos|Organize shortcuts|ショートカットを整理
+Importar tema|Import theme|テーマを読み込む
+Exportar tema|Export theme|テーマを書き出す
+Não foi possível ler o arquivo de tema.|Could not read the theme file.|テーマファイルを読み込めませんでした。
+Não foi possível salvar o arquivo de tema.|Could not save the theme file.|テーマファイルを保存できませんでした。
 Idioma da interface|Interface language|表示言語
 O novo idioma será aplicado ao reabrir o aplicativo.|The new language will apply when you reopen the app.|アプリを再起動すると新しい言語が適用されます。
 Buscar conversas...|Search chats…|チャットを検索…

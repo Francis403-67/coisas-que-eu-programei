@@ -114,6 +114,12 @@ Remove-Item Env:QT_QPA_PLATFORM
 
 Chats, preferences, and attachments are stored in `~/.local/share/chat-local/` on Linux and `%LOCALAPPDATA%\OPENpersona.ia` on Windows. Qt stores the interface language in the user settings. Messages go to the local Ollama service. The app does not use a remote API.
 
+## Personalization
+
+Use the advanced persona editor to set personality, behavior, and response style. Choose a GIF and enable **Animate avatar** to show it during the chat. The persona icon also appears beside each assistant response. Import or export JSON themes under **Tools → Appearance**. Use **Organize shortcuts** on the welcome screen to show, hide, or reorder shortcuts.
+
+Local prompt extensions go in the `extensions` folder under the app data directory. For example, save `{"version":1,"name":"Review text","prompt":"Help me review this text."}` as a JSON file, then reopen the app.
+
 ## Responsible use
 
 OPENpersona.ia is a customizable local AI tool for general uses such as conversation, study, and programming assistance. It is not intended to encourage illegal or harmful activity. Users are responsible for how they use the app and for following applicable laws.

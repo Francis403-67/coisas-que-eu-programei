@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QCursor,
     QFont,
     QIcon,
+    QMovie,
     QImage,
     QImageReader,
     QPalette,
@@ -71,6 +72,7 @@ from chat_local.export import attachment_display_name, format_chat_export
 from chat_local.model_manager import ModelManagerDialog
 from chat_local.ollama import OllamaClient, OllamaError
 from chat_local.personas import PersonaLibrary
+from chat_local.customization import dashboard_preferences, edit_dashboard, edit_persona, local_extensions
 from chat_local.platform_support import (
     data_directory, get_desktop_directory, speech_engine_order, write_chat_shortcut,
 )
@@ -307,6 +309,7 @@ class MainWindow(QMainWindow):
         self.pending_images: list[str] = []
         self.owned_pending_images: set[str] = set()
         self.icon_path = ""
+        self.avatar_movie = None
         self.appearance_settings = self.database.get_appearance_settings()
         self.voice_settings = self.database.get_voice_settings()
         self.simple_mode = self.database.get_simple_mode()
@@ -390,6 +393,10 @@ class MainWindow(QMainWindow):
         self.persona_toggle = QPushButton(tr("Persona"))
         self.persona_toggle.setCheckable(True)
         model_layout.addWidget(self.persona_toggle)
+        self.chat_avatar = QLabel()
+        self.chat_avatar.setFixedSize(32, 32)
+        self.chat_avatar.hide()
+        model_layout.addWidget(self.chat_avatar)
         tools_button = QPushButton(tr("Ferramentas"))
         tools_menu = QMenu(tools_button)
         tools_menu.addAction(tr("Comparar modelos"), lambda: self.open_model_activity(False))
@@ -426,7 +433,7 @@ class MainWindow(QMainWindow):
         choose_icon_button = QPushButton(tr("Escolher imagem"))
         choose_icon_button.clicked.connect(self.choose_icon)
         clear_icon_button = QPushButton(tr("Remover"))
-        clear_icon_button.clicked.connect(lambda: self.set_icon_path(""))
+        clear_icon_button.clicked.connect(lambda: self.change_chat_icon(""))
         icon_controls.addWidget(self.icon_preview)
         icon_controls.addWidget(choose_icon_button)
         icon_controls.addWidget(clear_icon_button)
@@ -437,7 +444,13 @@ class MainWindow(QMainWindow):
         self.temperature_edit.setValue(0.7)
         persona.addRow(tr("Nome"), self.title_edit)
         persona.addRow(tr("Ícone da IA"), icon_controls)
+        self.animate_avatar = QCheckBox(tr("Animar avatar"))
+        self.animate_avatar.toggled.connect(lambda: self.set_icon_path(self.icon_path))
+        persona.addRow(self.animate_avatar)
         persona.addRow(tr("Instrucoes"), self.system_edit)
+        advanced = QPushButton(tr("Editor avançado de persona"))
+        advanced.clicked.connect(self.edit_persona_prompt)
+        persona.addRow(advanced)
         persona.addRow(tr("Temperatura"), self.temperature_edit)
         self.fast_mode_checkbox = QCheckBox(tr("Resposta direta"))
         self.fast_mode_checkbox.setToolTip(tr("Pede ao Ollama para responder sem pensamento estendido."))
@@ -557,6 +570,12 @@ class MainWindow(QMainWindow):
         self.welcome_action = QPushButton()
         self.welcome_action.clicked.connect(self.start_from_welcome)
         welcome_layout.addWidget(self.welcome_action, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.dashboard = QGridLayout()
+        welcome_layout.addLayout(self.dashboard)
+        organize = QPushButton(tr("Organizar atalhos"))
+        organize.clicked.connect(self.organize_dashboard)
+        welcome_layout.addWidget(organize, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.refresh_dashboard()
         welcome_layout.addStretch()
         content.addWidget(self.welcome_panel, 1)
 
@@ -930,19 +949,60 @@ class MainWindow(QMainWindow):
         finally:
             dialog.deleteLater()
 
+    def edit_persona_prompt(self):
+        prompt = edit_persona(self, self.system_edit.toPlainText())
+        if prompt is not None:
+            self.system_edit.setPlainText(prompt)
+
+    def dashboard_entries(self):
+        entries = {
+            "models": (tr("Gerenciar modelos"), self.open_model_manager),
+            "personas": (tr("Biblioteca de personas"), self.open_persona_library),
+            "appearance": (tr("Aparência"), self.open_appearance_settings),
+            "games": (tr("Jogos"), lambda: self.tabs.setCurrentIndex(1)),
+        }
+        for key, title, prompt in local_extensions(self.data_dir / "extensions"):
+            entries[key] = (title, lambda text=prompt: self.insert_dashboard_prompt(text))
+        return entries
+
+    def refresh_dashboard(self):
+        entries = self.dashboard_entries()
+        preferences = dashboard_preferences()
+        order = dict.fromkeys([*preferences, *entries])
+        while self.dashboard.count():
+            self.dashboard.takeAt(0).widget().deleteLater()
+        visible = [key for key in order if key in entries and preferences.get(key, True)]
+        for index, key in enumerate(visible):
+            label, launch = entries[key]
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, action=launch: action())
+            self.dashboard.addWidget(button, index // 2, index % 2)
+
+    def organize_dashboard(self):
+        entries = self.dashboard_entries()
+        preferences = dashboard_preferences()
+        order = dict.fromkeys([*preferences, *entries])
+        if edit_dashboard(self, [
+            (key, entries[key][0], preferences.get(key, True)) for key in order if key in entries
+        ]):
+            self.refresh_dashboard()
+
+    def insert_dashboard_prompt(self, prompt):
+        if self.chat_id is None:
+            self.create_chat()
+        if self.chat_id is not None:
+            self.input_edit.moveCursor(QTextCursor.MoveOperation.End)
+            if self.input_edit.toPlainText().strip():
+                self.input_edit.insertPlainText("\n\n")
+            self.input_edit.insertPlainText(prompt)
+            self.input_edit.setFocus()
+
     def open_prompt_library(self):
         dialog = PromptLibrary(self)
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
-            if self.chat_id is None:
-                self.create_chat()
-            if self.chat_id is not None:
-                self.input_edit.moveCursor(QTextCursor.MoveOperation.End)
-                if self.input_edit.toPlainText().strip():
-                    self.input_edit.insertPlainText("\n\n")
-                self.input_edit.insertPlainText(dialog.rendered_prompt)
-                self.input_edit.setFocus()
+            self.insert_dashboard_prompt(dialog.rendered_prompt)
         finally:
             dialog.deleteLater()
 
@@ -1299,6 +1359,17 @@ class MainWindow(QMainWindow):
         thinking_was_open = keep_thinking_open and self.thinking_toggle.isChecked()
         messages = self.database.list_messages(self.chat_id)
         self.messages_edit.clear()
+        document = self.messages_edit.document()
+        avatar = QPixmap(self.icon_path) if self.icon_path else QPixmap()
+        self.response_avatar_html = ""
+        if not avatar.isNull():
+            avatar = avatar.scaled(
+                24, 24, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            image_url = QUrl("openpersona-avatar://response")
+            document.addResource(QTextDocument.ResourceType.ImageResource, image_url, avatar.toImage())
+            self.response_avatar_html = '<img src="openpersona-avatar://response" style="vertical-align: middle"> &nbsp;'
         self.message_positions = {}
         latest_thinking = ""
         for message in messages:
@@ -1752,13 +1823,34 @@ class MainWindow(QMainWindow):
             self,
             tr("Escolher ícone da IA"),
             "",
-            tr("Imagens (*.png *.jpg *.jpeg *.bmp *.webp)"),
+            tr("Avatares (*.png *.jpg *.jpeg *.bmp *.webp *.gif)"),
         )
         if path:
-            self.set_icon_path(path)
+            self.change_chat_icon(path)
+
+    def change_chat_icon(self, path: str):
+        self.set_icon_path(path)
+        if self.chat_id is not None:
+            self.render_current_chat(keep_thinking_open=True)
 
     def set_icon_path(self, path: str):
         self.icon_path = path
+        self.chat_avatar.hide()
+        if self.avatar_movie is not None:
+            self.avatar_movie.stop()
+            self.avatar_movie.deleteLater()
+            self.avatar_movie = None
+        if self.animate_avatar.isChecked() and Path(path).suffix.lower() == ".gif":
+            movie = QMovie(path, parent=self.icon_preview)
+            if movie.isValid():
+                movie.setScaledSize(self.chat_avatar.size())
+                self.avatar_movie = movie
+                self.icon_preview.setMovie(movie)
+                self.chat_avatar.setMovie(movie)
+                self.chat_avatar.show()
+                movie.start()
+                return
+            movie.deleteLater()
         pixmap = QPixmap(path) if path else QPixmap()
         if pixmap.isNull():
             self.icon_preview.clear()
@@ -2092,7 +2184,8 @@ class MainWindow(QMainWindow):
         label = tr("Você") if role == "user" else tr("IA")
         if role == "assistant" and interrupted:
             label = tr("IA (geração interrompida)")
-        self.messages_edit.append(f"<b>{label}:</b>")
+        avatar = self.response_avatar_html if role == "assistant" else ""
+        self.messages_edit.append(f"{avatar}<b>{label}:</b>")
         if message_id is not None:
             self.message_positions[message_id] = self.messages_edit.document().lastBlock().position()
         if role == "assistant" and content:
