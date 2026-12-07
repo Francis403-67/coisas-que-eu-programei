@@ -6,10 +6,20 @@ A desktop app for creating personas and chatting with AI models running locally 
 
 ## Requirements
 
-- Linux with [Ollama](https://ollama.com/download) installed and running
+- Linux, 64-bit Windows 10 22H2, or Windows 11 with [Ollama](https://ollama.com/download) installed and running
 - Python 3.10 or later
 
-## Installation
+## Windows
+
+1. Install [64-bit Python 3.12](https://www.python.org/downloads/) with the `py` launcher and [Ollama for Windows](https://ollama.com/download/windows).
+2. Open the `openpersona-ia` folder and run `iniciar-windows.cmd`. On first run it installs dependencies in `.venv`.
+3. Use **Manage models** or run `ollama pull qwen3.5:2b` in a terminal. The app uses `http://127.0.0.1:11434`.
+
+Run `build-windows.cmd` on Windows to build `dist\OPENpersona.ia\OPENpersona.ia.exe`. Keep the whole folder when copying the executable. Python and Qt are bundled. Install Ollama and its models separately.
+
+Speech uses voices installed in Windows. Add voice packs in **Settings → Time & language**. Use a full backup to move chats and attachments between Linux and Windows.
+
+## Installation · Linux
 
 ```bash
 git clone https://github.com/Francis403-67/coisas-que-eu-programei.git
@@ -30,7 +40,7 @@ To analyze images, use a model with vision support:
 ollama pull qwen3-vl:4b
 ```
 
-## Run the app
+## Run the app · Linux
 
 ```bash
 ./openpersona-ia
@@ -85,13 +95,24 @@ In **Games → Museum of Lost Things**, choose one of three cases and ask the lo
 
 ## Tests
 
+Linux
+
 ```bash
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
 ```
 
+Windows (PowerShell)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
+$env:QT_QPA_PLATFORM = "offscreen"
+.\.venv\Scripts\python.exe -m pytest
+Remove-Item Env:QT_QPA_PLATFORM
+```
+
 ## Local data and privacy
 
-Chats, preferences, and attached images are stored in `~/.local/share/chat-local/`. Messages go to the local Ollama service. The app does not use a remote API.
+Chats, preferences, and attachments are stored in `~/.local/share/chat-local/` on Linux and `%LOCALAPPDATA%\OPENpersona.ia` on Windows. Qt stores the interface language in the user settings. Messages go to the local Ollama service. The app does not use a remote API.
 
 ## Responsible use
 

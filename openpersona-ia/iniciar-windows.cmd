@@ -1,0 +1,18 @@
+@echo off
+setlocal
+cd /d "%~dp0" || exit /b 1
+if not exist ".venv\Scripts\python.exe" (
+    py -3.12 -m venv .venv || goto failed
+)
+if not exist ".venv\openpersona-installed" (
+    ".venv\Scripts\python.exe" -m pip install -e . || goto failed
+    type nul > ".venv\openpersona-installed"
+)
+".venv\Scripts\python.exe" -m chat_local.app %*
+if errorlevel 1 goto failed
+exit /b 0
+
+:failed
+echo OPENpersona.ia could not start. Check Python 3.12 x64 and the error above.
+pause
+exit /b 1

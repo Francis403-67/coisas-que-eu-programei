@@ -1,11 +1,12 @@
 import base64
 import json
 import sqlite3
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from chat_local.database import APPEARANCE_OPTIONS, DEFAULT_APPEARANCE_SETTINGS, DEFAULT_VOICE_SETTINGS, Database
 from chat_local.export import attachment_display_name
+from chat_local.platform_support import is_windows, portable_filename
 
 
 BACKUP_FORMAT = "openpersona-chat-backup"
@@ -145,9 +146,11 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
             content = base64.b64decode(data, validate=True)
         except ValueError as exc:
             raise ValueError("Um arquivo anexado ao backup está corrompido.") from exc
-        name = Path(str(asset.get("name", default_name)).replace("\\", "/")).name
+        name = PurePosixPath(str(asset.get("name", default_name)).replace("\\", "/")).name
         if not name or "\0" in name:
             raise ValueError("O nome de um arquivo anexado está inválido.")
+        if is_windows():
+            name = portable_filename(name) or default_name
         path = attachments_dir / f"{uuid4().hex}_{name}"
         assets_to_copy.append((path, content))
         return str(path)

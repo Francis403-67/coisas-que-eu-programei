@@ -7,10 +7,20 @@ localmente pelo [Ollama](https://ollama.com/).
 
 ## Requisitos
 
-- Linux com [Ollama](https://ollama.com/download) instalado e em execução
+- Linux, Windows 10 22H2 ou Windows 11 de 64 bits, com [Ollama](https://ollama.com/download) instalado e em execução
 - Python 3.10 ou superior
 
-## Instalação
+## Windows
+
+1. Instale [Python 3.12 x64](https://www.python.org/downloads/) com o lançador `py` e [Ollama para Windows](https://ollama.com/download/windows).
+2. Abra a pasta `openpersona-ia` e execute `iniciar-windows.cmd`. Na primeira execução, ele instala as dependências no ambiente `.venv`.
+3. No app, use **Gerenciar modelos** ou rode `ollama pull qwen3.5:2b` no terminal. O app usa `http://127.0.0.1:11434`.
+
+Para gerar o executável em um computador Windows, execute `build-windows.cmd`. Abra `dist\OPENpersona.ia\OPENpersona.ia.exe` e mantenha a pasta inteira ao copiá-lo. O pacote inclui Python e Qt. Instale Ollama e os modelos separadamente.
+
+A leitura usa as vozes locais instaladas no Windows. Adicione os pacotes de voz desejados em **Configurações → Hora e idioma**. Use o backup completo para transferir conversas e anexos entre Linux e Windows.
+
+## Instalação · Linux
 
 ```bash
 git clone https://github.com/Francis403-67/coisas-que-eu-programei.git
@@ -31,7 +41,7 @@ Para analisar imagens, use um modelo com suporte visual:
 ollama pull qwen3-vl:4b
 ```
 
-## Executar
+## Executar · Linux
 
 ```bash
 ./openpersona-ia
@@ -86,14 +96,24 @@ Em **Jogos → Museu das Coisas Perdidas**, escolha um dos três casos e interro
 
 ## Testes
 
+Linux
+
 ```bash
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
 ```
 
+Windows (PowerShell)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
+$env:QT_QPA_PLATFORM = "offscreen"
+.\.venv\Scripts\python.exe -m pytest
+Remove-Item Env:QT_QPA_PLATFORM
+```
+
 ## Dados locais e privacidade
 
-Conversas, preferências e imagens anexadas são guardadas em
-`~/.local/share/chat-local/`. As mensagens são enviadas ao serviço Ollama local;
+Conversas, preferências e anexos ficam em `~/.local/share/chat-local/` no Linux e em `%LOCALAPPDATA%\OPENpersona.ia` no Windows. O Qt guarda o idioma da interface nas configurações do usuário. As mensagens são enviadas ao serviço Ollama local;
 este aplicativo não usa uma API remota.
 
 ## Uso responsável

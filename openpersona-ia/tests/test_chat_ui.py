@@ -69,9 +69,9 @@ def test_image_chat_copy_regenerate_and_search(tmp_path, monkeypatch):
         assert requests[0][1][-1]["images"] == [
             base64.b64encode(image_path.read_bytes()).decode("ascii")
         ]
-        assert window.database.list_messages(window.chat_id)[0]["image_paths"] == (
-            f'["{image_path}"]'
-        )
+        assert json.loads(window.database.list_messages(window.chat_id)[0]["image_paths"]) == [
+            str(image_path)
+        ]
         assistant_message = window.database.list_messages(window.chat_id)[1]
         assert assistant_message["thinking"] == "Vou observar a imagem."
         assert window.thinking_edit.toPlainText() == "Vou observar a imagem."
@@ -118,6 +118,9 @@ def test_image_chat_copy_regenerate_and_search(tmp_path, monkeypatch):
 
 
 def test_create_desktop_shortcut_opens_the_selected_chat(tmp_path, monkeypatch):
+    from chat_local import platform_support
+
+    monkeypatch.setattr(platform_support, "is_windows", lambda: False)
     app = QApplication.instance() or QApplication([])
 
     class FakeOllama:
@@ -149,7 +152,8 @@ def test_create_desktop_shortcut_opens_the_selected_chat(tmp_path, monkeypatch):
 
         shortcut = tmp_path / "Desktop" / "Conversa curta.desktop"
         assert shortcut.is_file()
-        assert shortcut.stat().st_mode & 0o111
+        if os.name != "nt":
+            assert shortcut.stat().st_mode & 0o111
 
         content = shortcut.read_text(encoding="utf-8")
         assert f"--chat-id {chat_id}" in content
@@ -198,6 +202,9 @@ def test_speak_last_response_uses_portuguese_and_can_be_stopped(
             calls.append(("engine", engine))
             self._locale = app_module.QLocale("pt_BR")
             self._voice = FakeVoice(self._locale)
+
+        def state(self):
+            return self.State.Ready
 
         def availableLocales(self):
             return [app_module.QLocale("pt_BR"), app_module.QLocale("en_US")]
@@ -302,6 +309,9 @@ def test_voice_settings_dialog_saves_language_voice_and_audio_controls(
         def __init__(self, engine, parent):
             self._locale = app_module.QLocale("pt_BR")
             self._voice = FakeVoice(self._locale)
+
+        def state(self):
+            return self.State.Ready
 
         def availableLocales(self):
             return [app_module.QLocale("pt_BR"), app_module.QLocale("en_US")]

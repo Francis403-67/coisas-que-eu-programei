@@ -4,9 +4,7 @@ import html
 import json
 import re
 import shutil
-import shlex
 import sqlite3
-import subprocess
 import sys
 from contextlib import closing
 from difflib import SequenceMatcher
@@ -73,6 +71,9 @@ from chat_local.export import attachment_display_name, format_chat_export
 from chat_local.model_manager import ModelManagerDialog
 from chat_local.ollama import OllamaClient, OllamaError
 from chat_local.personas import PersonaLibrary
+from chat_local.platform_support import (
+    data_directory, get_desktop_directory, speech_engine_order, write_chat_shortcut,
+)
 
 
 DEFAULT_RESPONSE_INSTRUCTION = (
@@ -97,29 +98,6 @@ MARKDOWN_FEATURES = (
 THINKING_CHECK_INTERVAL = 96
 MAX_THINKING_CHARS = 6000
 MAX_THINKING_SECONDS = 45
-
-
-def get_desktop_directory() -> Path:
-    try:
-        result = subprocess.run(
-            ["xdg-user-dir", "DESKTOP"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=5,
-        )
-        if result.returncode == 0:
-            path = Path(result.stdout.strip()).expanduser()
-            if str(path) != str(Path.home()):
-                return path
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-
-    for name in ("Desktop", "Área de trabalho", "Area de trabalho"):
-        candidate = Path.home() / name
-        if candidate.is_dir():
-            return candidate
-    return Path.home() / "Desktop"
 
 
 def _has_repeated_thinking_loop(text: str) -> bool:
@@ -306,7 +284,7 @@ class MainWindow(QMainWindow):
         self.setObjectName("chatWindow")
         self.resize(1000, 700)
 
-        self.data_dir = Path.home() / ".local" / "share" / "chat-local"
+        self.data_dir = data_directory()
         self.attachments_dir = self.data_dir / "attachments"
         self.database = Database(self.data_dir / "chat-local.sqlite3")
         self.ollama = OllamaClient()
@@ -550,14 +528,13 @@ class MainWindow(QMainWindow):
         self.abort_button.clicked.connect(self.abort_generation)
         self.abort_button.hide()
         self.status_label = QLabel("")
-        speech_engines = QTextToSpeech.availableEngines()
-        speech_engine = next(
-            (engine for engine in speech_engines if engine != "mock"),
-            None,
-        )
-        self.speech = (
-            QTextToSpeech(speech_engine, self) if speech_engine is not None else None
-        )
+        self.speech = None
+        for engine in speech_engine_order(QTextToSpeech.availableEngines()):
+            speech = QTextToSpeech(engine, self)
+            if speech.state() != QTextToSpeech.State.Error:
+                self.speech = speech
+                break
+            speech.deleteLater()
         if self.speech is not None:
             self.apply_voice_settings()
             self.speech.stateChanged.connect(self.on_speech_state_changed)
@@ -1226,41 +1203,10 @@ class MainWindow(QMainWindow):
         if chat is None:
             return
 
-        desktop_dir = get_desktop_directory()
         try:
-            desktop_dir.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            QMessageBox.warning(
-                self,
-                tr("Falha ao criar atalho"),
-                f"Não foi possível acessar a Área de Trabalho: {exc}",
+            shortcut_path = write_chat_shortcut(
+                get_desktop_directory(), chat["title"], self.chat_id, chat["icon_path"],
             )
-            return
-
-        safe_name = re.sub(r'[<>:"/\\|?*\n\r]+', "-", chat["title"]).strip(" .")
-        if not safe_name:
-            safe_name = tr("Conversa")
-        shortcut_path = desktop_dir / f"{safe_name}.desktop"
-
-        exec_command = (
-            f"{shlex.quote(sys.executable)} -m chat_local.app "
-            f"--chat-id {self.chat_id}"
-        )
-        icon_path = chat["icon_path"] if Path(chat["icon_path"]).is_file() else ""
-        icon_line = f"Icon={icon_path}\n" if icon_path else ""
-        content = (
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            f"Name={chat['title'].replace(chr(10), ' ').replace(chr(13), ' ')}\n"
-            f"Comment=Abrir conversa OPENpersona.ia\n"
-            f"Exec={exec_command}\n"
-            f"{icon_line}"
-            "Terminal=false\n"
-            "Categories=Utility;\n"
-        )
-        try:
-            shortcut_path.write_text(content, encoding="utf-8")
-            shortcut_path.chmod(shortcut_path.stat().st_mode | 0o111)
         except OSError as exc:
             QMessageBox.warning(
                 self,

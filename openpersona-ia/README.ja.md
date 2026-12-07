@@ -6,10 +6,20 @@
 
 ## 動作環境
 
-- [Ollama](https://ollama.com/download) をインストールし、起動しているLinux環境
+- Linux、または64ビット版 Windows 10 22H2・Windows 11 と、起動済みの [Ollama](https://ollama.com/download)
 - Python 3.10以降
 
-## インストール
+## Windows
+
+1. `py` ランチャー付きの [64ビット版 Python 3.12](https://www.python.org/downloads/) と [Windows 版 Ollama](https://ollama.com/download/windows) をインストールします。
+2. `openpersona-ia` フォルダーで `iniciar-windows.cmd` を実行します。初回に依存パッケージが `.venv` にインストールされます。
+3. **モデル管理** を開くか、端末で `ollama pull qwen3.5:2b` を実行します。アプリは `http://127.0.0.1:11434` に接続します。
+
+Windows 上で `build-windows.cmd` を実行すると、`dist\OPENpersona.ia\OPENpersona.ia.exe` が生成されます。コピーするときはフォルダー全体を移してください。Python と Qt は同梱されます。Ollama とモデルは別途インストールします。
+
+読み上げには Windows にインストールされている音声を使用します。**設定 → 時刻と言語** から必要な音声を追加できます。Linux と Windows の間でチャットと添付ファイルを移すには、完全バックアップを使用します。
+
+## インストール · Linux
 
 ```bash
 git clone https://github.com/Francis403-67/coisas-que-eu-programei.git
@@ -30,7 +40,7 @@ ollama pull qwen3.5:2b
 ollama pull qwen3-vl:4b
 ```
 
-## 起動
+## 起動 · Linux
 
 ```bash
 ./openpersona-ia
@@ -85,13 +95,24 @@ ollama pull qwen3-vl:4b
 
 ## テスト
 
+Linux
+
 ```bash
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
 ```
 
+Windows (PowerShell)
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
+$env:QT_QPA_PLATFORM = "offscreen"
+.\.venv\Scripts\python.exe -m pytest
+Remove-Item Env:QT_QPA_PLATFORM
+```
+
 ## ローカルデータとプライバシー
 
-チャット、設定、添付画像は `~/.local/share/chat-local/` に保存されます。メッセージはローカルのOllamaサービスに送信されます。このアプリはリモートAPIを使用しません。
+チャット、設定、添付ファイルは Linux では `~/.local/share/chat-local/`、Windows では `%LOCALAPPDATA%\OPENpersona.ia` に保存されます。表示言語は Qt のユーザー設定に保存されます。メッセージはローカルのOllamaサービスに送信されます。このアプリはリモートAPIを使用しません。
 
 ## 責任ある利用
 

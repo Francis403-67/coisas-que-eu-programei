@@ -5,3 +5,7 @@ __pycache__/
 chat-local.sqlite3
 *.egg-info/
 .coverage
+
+/build/
+/dist/
+/OPENpersona.ia.spec
