@@ -2,7 +2,11 @@
 setlocal
 cd /d "%~dp0" || exit /b 1
 if not exist ".venv\Scripts\python.exe" (
-    py -3.12 -m venv .venv || goto failed
+    if defined OPENPERSONA_PYTHON (
+        "%OPENPERSONA_PYTHON%" -m venv .venv || goto failed
+    ) else (
+        py -3.12-64 -m venv .venv || goto failed
+    )
 )
 if not exist ".venv\openpersona-installed" (
     ".venv\Scripts\python.exe" -m pip install -e . || goto failed
