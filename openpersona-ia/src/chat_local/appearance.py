@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from chat_local.i18n import tr
 from chat_local.database import DEFAULT_APPEARANCE_SETTINGS
 
 
@@ -167,7 +168,7 @@ class AppearanceDialog(QDialog):
 
     def __init__(self, parent, settings: dict[str, str]):
         super().__init__(parent)
-        self.setWindowTitle("Personalizar aparência")
+        self.setWindowTitle(tr("Personalizar aparência"))
         self.resize(510, 310)
         self._loading_settings = False
         layout = QVBoxLayout(self)
@@ -176,52 +177,52 @@ class AppearanceDialog(QDialog):
 
         style_tab = QWidget()
         style = QFormLayout(style_tab)
-        self.theme = self.choice(style, "Tema", [(key, label) for key, (label, _) in THEMES.items()])
+        self.theme = self.choice(style, tr("Tema"), [(key, label) for key, (label, _) in THEMES.items()])
         self.accent = QPushButton()
         self.accent.clicked.connect(self.pick_accent)
-        style.addRow("Cor de destaque", self.accent)
+        style.addRow(tr("Cor de destaque"), self.accent)
         self.font_family = self.choice(
-            style, "Fonte das conversas",
-            [("", "Padrão do sistema")] + [(name, name) for name in QFontDatabase.families()],
+            style, tr("Fonte das conversas"),
+            [("", tr("Padrão do sistema"))] + [(name, name) for name in QFontDatabase.families()],
         )
-        self.font_size = self.number(style, "Tamanho do texto", 10, 24, " pt")
+        self.font_size = self.number(style, tr("Tamanho do texto"), 10, 24, " pt")
         self.density = self.choice(
-            style, "Espaçamento", [(key, label) for key, (label, _) in DENSITIES.items()],
+            style, tr("Espaçamento"), [(key, label) for key, (label, _) in DENSITIES.items()],
         )
         self.sidebar_position = self.choice(
-            style, "Barra lateral", [("left", "Esquerda"), ("right", "Direita")],
+            style, tr("Barra lateral"), [("left", tr("Esquerda")), ("right", tr("Direita"))],
         )
-        tabs.addTab(style_tab, "Estilo")
+        tabs.addTab(style_tab, tr("Estilo"))
 
         background_tab = QWidget()
         background = QFormLayout(background_tab)
         self.background_path = QLineEdit()
         self.background_path.setReadOnly(True)
-        self.background_path.setPlaceholderText("Nenhuma imagem escolhida")
+        self.background_path.setPlaceholderText(tr("Nenhuma imagem escolhida"))
         self.background_path.textChanged.connect(self.emit_preview)
-        pick = QPushButton("Escolher…")
+        pick = QPushButton(tr("Escolher…"))
         pick.clicked.connect(self.pick_background)
-        remove = QPushButton("Remover")
+        remove = QPushButton(tr("Remover"))
         remove.clicked.connect(self.background_path.clear)
         background_controls = QHBoxLayout()
         background_controls.addWidget(self.background_path, 1)
         background_controls.addWidget(pick)
         background_controls.addWidget(remove)
-        background.addRow("Imagem", background_controls)
-        self.background_mode = self.choice(background, "Enquadramento", [
-            ("stretch", "Esticar"),
-            ("contain", "Encaixar imagem inteira"),
-            ("cover", "Preencher sem distorcer"),
+        background.addRow(tr("Imagem"), background_controls)
+        self.background_mode = self.choice(background, tr("Enquadramento"), [
+            ("stretch", tr("Esticar")),
+            ("contain", tr("Encaixar imagem inteira")),
+            ("cover", tr("Preencher sem distorcer")),
         ])
-        self.background_opacity = self.number(background, "Opacidade da imagem", 0, 100, "%")
-        tabs.addTab(background_tab, "Imagem de fundo")
+        self.background_opacity = self.number(background, tr("Opacidade da imagem"), 0, 100, "%")
+        tabs.addTab(background_tab, tr("Imagem de fundo"))
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Salvar")
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
-        reset = buttons.addButton("Restaurar padrões", QDialogButtonBox.ButtonRole.ResetRole)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("Salvar"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
+        reset = buttons.addButton(tr("Restaurar padrões"), QDialogButtonBox.ButtonRole.ResetRole)
         reset.clicked.connect(lambda: self.load_settings(DEFAULT_APPEARANCE_SETTINGS))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -231,7 +232,7 @@ class AppearanceDialog(QDialog):
     def choice(self, form: QFormLayout, label: str, options: list[tuple[str, str]]) -> QComboBox:
         combo = QComboBox()
         for key, name in options:
-            combo.addItem(name, key)
+            combo.addItem(tr(name), key)
         combo.currentIndexChanged.connect(self.emit_preview)
         form.addRow(label, combo)
         return combo
@@ -272,18 +273,18 @@ class AppearanceDialog(QDialog):
         self.accent.setText(color.name())
 
     def pick_accent(self):
-        color = QColorDialog.getColor(QColor(self.accent.text()), self, "Escolher cor de destaque")
+        color = QColorDialog.getColor(QColor(self.accent.text()), self, tr("Escolher cor de destaque"))
         if color.isValid():
             self.set_accent(color)
             self.emit_preview()
 
     def pick_background(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Escolher imagem de fundo", "", "Imagens (*.png *.jpg *.jpeg *.bmp *.webp)",
+            self, tr("Escolher imagem de fundo"), "", tr("Imagens (*.png *.jpg *.jpeg *.bmp *.webp)"),
         )
         if path:
             if QPixmap(path).isNull():
-                QMessageBox.warning(self, "Imagem inválida", "Não foi possível carregar essa imagem.")
+                QMessageBox.warning(self, tr("Imagem inválida"), tr("Não foi possível carregar essa imagem."))
             else:
                 self.background_path.setText(path)
 

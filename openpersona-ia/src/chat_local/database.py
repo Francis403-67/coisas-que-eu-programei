@@ -334,6 +334,38 @@ class Database:
         self.connection.commit()
         return int(cursor.lastrowid)
 
+    def branch_chat(self, chat_id: int, through_message_id: int, title: str) -> int | None:
+        with self.connection:
+            cursor = self.connection.execute(
+                """
+                INSERT INTO chats (
+                    title, model, system_prompt, temperature, icon_path, fast_mode,
+                    block_repetitive_thinking, voice_language, voice_id
+                )
+                SELECT ?, model, system_prompt, temperature, icon_path, fast_mode,
+                       block_repetitive_thinking, voice_language, voice_id
+                FROM chats WHERE id = ? AND EXISTS (
+                    SELECT 1 FROM messages WHERE chat_id = chats.id AND id = ?
+                        AND role = 'assistant' AND interrupted = 0 AND trim(content) <> ''
+                )
+                """,
+                (title, chat_id, through_message_id),
+            )
+            if cursor.rowcount != 1:
+                return None
+            branch_id = int(cursor.lastrowid)
+            self.connection.execute(
+                """
+                INSERT INTO messages (
+                    chat_id, role, content, image_paths, thinking, interrupted, created_at
+                )
+                SELECT ?, role, content, image_paths, thinking, interrupted, created_at
+                FROM messages WHERE chat_id = ? AND id <= ? ORDER BY id
+                """,
+                (branch_id, chat_id, through_message_id),
+            )
+        return branch_id
+
     def list_chats(self) -> list[sqlite3.Row]:
         return list(
             self.connection.execute(

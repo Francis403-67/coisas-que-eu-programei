@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from chat_local.i18n import tr
 from chat_local.ollama import OllamaClient, OllamaError
 
 
@@ -89,7 +90,7 @@ def request_model_move(
     try:
         move = client.choose_chess_move(model, fen, moves)
     except OllamaError as exc:
-        signals.completed.emit("", str(exc))
+        signals.completed.emit("", tr(str(exc)))
     except Exception:
         signals.completed.emit("", "Não foi possível obter o lance do modelo.")
     else:
@@ -99,7 +100,7 @@ def request_model_move(
 class ChessDialog(QDialog):
     def __init__(self, parent, client: OllamaClient, models: list[str], selected_model: str):
         super().__init__(parent)
-        self.setWindowTitle("Xadrez contra o modelo")
+        self.setWindowTitle(tr("Xadrez contra o modelo"))
         self.client = client
         self.signals = ModelMoveSignals()
         self.signals.completed.connect(self.model_move_ready)
@@ -143,23 +144,23 @@ class ChessDialog(QDialog):
         if selected_model:
             self.models.setCurrentText(selected_model)
         self.models.currentTextChanged.connect(self.refresh_board)
-        options.addRow("Modelo", self.models)
+        options.addRow(tr("Modelo"), self.models)
         self.color = QComboBox()
-        self.color.addItem("Brancas", "w")
-        self.color.addItem("Pretas", "b")
-        options.addRow("Jogar de", self.color)
+        self.color.addItem(tr("Brancas"), "w")
+        self.color.addItem(tr("Pretas"), "b")
+        options.addRow(tr("Jogar de"), self.color)
         side.addLayout(options)
-        self.new_game = QPushButton("Nova partida")
+        self.new_game = QPushButton(tr("Nova partida"))
         self.new_game.clicked.connect(self.reset_match)
         side.addWidget(self.new_game)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setMinimumSize(230, 50)
         side.addWidget(self.status)
-        self.retry = QPushButton("Tentar lance novamente")
+        self.retry = QPushButton(tr("Tentar lance novamente"))
         self.retry.clicked.connect(self.ask_model)
         side.addWidget(self.retry)
-        side.addWidget(QLabel("Lances da partida"))
+        side.addWidget(QLabel(tr("Lances da partida")))
         self.history = QListWidget()
         side.addWidget(self.history, 1)
         layout.addLayout(side, 1)
@@ -187,11 +188,11 @@ class ChessDialog(QDialog):
         if len(candidates) > 1:
             options = [name for name, code in PROMOTIONS.items() if self.selected + square + code in candidates]
             choice, accepted = QInputDialog.getItem(
-                self, "Promoção", "Escolha a nova peça", options, 0, False,
+                self, tr("Promoção"), tr("Escolha a nova peça"), [tr(name) for name in options], 0, False,
             )
             if not accepted:
                 return
-            candidates = [self.selected + square + PROMOTIONS[choice]]
+            candidates = [self.selected + square + PROMOTIONS[next(name for name in options if tr(name) == choice)]]
         if candidates:
             self.apply_move(candidates[0])
         else:
@@ -237,7 +238,7 @@ class ChessDialog(QDialog):
     def model_move_ready(self, move: str, error: str):
         self.waiting = False
         if error or move not in self.match.legal_moves:
-            self.turn_error = error or "O modelo sugeriu um lance ilegal. Tente novamente."
+            self.turn_error = error or tr("O modelo sugeriu um lance ilegal. Tente novamente.")
             self.refresh_board()
         else:
             self.apply_move(move)
@@ -261,7 +262,7 @@ class ChessDialog(QDialog):
             if square == self.selected:
                 color = "#edb960"
             cell.setText(PIECES.get(piece, ""))
-            description = PIECE_NAMES.get(piece.lower(), "Casa vazia")
+            description = tr(PIECE_NAMES.get(piece.lower(), "Casa vazia"))
             if piece.strip():
                 description += " · brancas" if piece.isupper() else " · pretas"
             cell.setAccessibleName(f"{square} · {description}")
@@ -275,17 +276,17 @@ class ChessDialog(QDialog):
             self.files[index].setText(Game.i2xy(self.board_index(56 + index))[0])
 
         if outcome:
-            status = outcome
+            status = tr(outcome)
         elif not model:
-            status = "Nenhum modelo do Ollama disponível."
+            status = tr("Nenhum modelo do Ollama disponível.")
         elif self.waiting:
-            status = f"{model} está escolhendo um lance…"
+            status = tr("{model} está escolhendo um lance…").format(model=model)
         elif self.turn_error:
             status = self.turn_error
         elif human_turn:
-            status = "Você está em xeque. Escolha um lance." if game.status == Game.CHECK else "Sua vez."
+            status = tr("Você está em xeque. Escolha um lance.") if game.status == Game.CHECK else tr("Sua vez.")
         else:
-            status = f"Vez de {model}."
+            status = tr("Vez de {model}.").format(model=model)
         self.status.setText(status)
         self.new_game.setEnabled(not self.waiting and bool(model))
         self.color.setEnabled(not self.waiting)

@@ -4,6 +4,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QTextEdit, QToolButton, QWidget
 
+from chat_local.i18n import tr
 from chat_local.export import attachment_display_name
 
 
@@ -100,7 +101,7 @@ class AttachmentPreview(QScrollArea):
                 reader.setScaledSize(size.scaled(QSize(44, 44), Qt.AspectRatioMode.KeepAspectRatio))
             pixmap = QPixmap.fromImage(reader.read())
             if pixmap.isNull():
-                thumb.setText("Imagem")
+                thumb.setText(tr("Imagem"))
             else:
                 thumb.setPixmap(pixmap)
             thumb.setAccessibleName(name)

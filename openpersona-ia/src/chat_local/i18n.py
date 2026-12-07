@@ -1,0 +1,343 @@
+from PySide6.QtCore import QLibraryInfo, QLocale, QSettings, QTranslator
+
+LANGUAGES = {"pt": "Português", "en": "English", "ja": "日本語"}
+_language = "pt"
+
+
+def saved_language() -> str:
+    value = QSettings("OPENpersona", "OPENpersona.ia").value("interface_language", "pt")
+    return value if value in LANGUAGES else "pt"
+
+
+def save_language(language: str):
+    if language not in LANGUAGES:
+        raise ValueError("Unknown interface language")
+    settings = QSettings("OPENpersona", "OPENpersona.ia")
+    settings.setValue("interface_language", language)
+    settings.sync()
+
+
+def configure_language(app, language: str):
+    global _language
+    _language = language if language in LANGUAGES else "pt"
+    locale = QLocale({"pt": "pt_BR", "en": "en_US", "ja": "ja_JP"}[_language])
+    QLocale.setDefault(locale)
+    translator = QTranslator(app)
+    if translator.load(locale, "qtbase", "_", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(translator)
+
+
+def tr(source: str) -> str:
+    if _language == "pt":
+        return source
+    translations = _MESSAGES.get(source)
+    return translations[0 if _language == "en" else 1] if translations else source
+
+
+# Portuguese source, English, Japanese. Placeholders are filled after translation.
+_MESSAGES = {
+    source: (english, japanese)
+    for source, english, japanese in (
+        line.split("|") for line in """
+Idioma da interface|Interface language|表示言語
+O novo idioma será aplicado ao reabrir o aplicativo.|The new language will apply when you reopen the app.|アプリを再起動すると新しい言語が適用されます。
+Buscar conversas...|Search chats…|チャットを検索…
+☆ Favoritar conversa|☆ Favorite chat|☆ お気に入りに追加
+★ Remover dos favoritos|★ Remove from favorites|★ お気に入りから削除
++ Novo chat|+ New chat|＋ 新しいチャット
+Novo chat|New chat|新しいチャット
+Conversa|Chat|チャット
+Renomear chat|Rename chat|チャット名を変更
+Renomear conversa|Rename chat|チャット名を変更
+Nome da conversa:|Chat name:|チャット名：
+Criar atalho na Área de Trabalho|Create desktop shortcut|デスクトップにショートカットを作成
+Exportar conversa|Export chat|チャットをエクスポート
+Copiar última resposta|Copy last reply|最後の回答をコピー
+Ouvir última resposta|Read last reply aloud|最後の回答を読み上げ
+Regenerar resposta|Regenerate reply|回答を再生成
+Excluir chat|Delete chat|チャットを削除
+Parar áudio|Stop audio|読み上げを停止
+Continuar resposta|Continue reply|回答を続ける
+Modelo|Model|モデル
+Gerenciar modelos|Manage models|モデルを管理
+Persona|Persona|ペルソナ
+Ferramentas|Tools|ツール
+Jogos|Games|ゲーム
+Salvar persona|Save persona|ペルソナを保存
+Aparência|Appearance|外観
+Configurar voz|Voice settings|音声設定
+Exportar backup completo|Export full backup|完全バックアップをエクスポート
+Importar backup|Import backup|バックアップをインポート
+Xadrez|Chess|チェス
+Estação em Dupla|Station Co-op|協力ステーション
+Modo simples|Simple mode|シンプルモード
+Sair do modo simples|Exit simple mode|シンプルモードを終了
+Sem ícone|No icon|アイコンなし
+Escolher imagem|Choose image|画像を選択
+Remover|Remove|削除
+Nome|Name|名前
+Ícone da IA|AI icon|AIアイコン
+Instrucoes|Instructions|指示
+Temperatura|Temperature|温度
+Resposta direta|Direct reply|直接回答
+Recuperar travamentos|Recover stalled replies|応答停止から復旧
+Pede ao Ollama para responder sem pensamento estendido.|Ask Ollama to reply without extended reasoning.|Ollamaに長い推論を省いて回答するよう求めます。
+Tenta novamente em modo direto se o pensamento se repetir, ultrapassar o limite ou terminar sem resposta.|Retry in direct mode if reasoning repeats, exceeds the limit, or ends without a reply.|推論が繰り返される、上限に達する、または回答がない場合は直接回答モードで再試行します。
+Geração|Generation|生成
+Voz da persona: padrão|Persona voice: default|ペルソナの音声：既定
+Voz da persona|Persona voice|ペルソナの音声
+Buscar nesta conversa...|Find in this chat…|このチャット内を検索…
+Anterior|Previous|前へ
+Próximo|Next|次へ
+Pensamento do modelo|Model reasoning|モデルの推論
+Pensamento não disponível|Reasoning unavailable|推論は表示できません
+Pensamento do modelo (em tempo real)|Model reasoning (live)|モデルの推論（リアルタイム）
+Escreva uma mensagem ou arraste uma imagem…|Write a message or drop an image…|メッセージを入力するか画像をドロップ…
+Anexar imagens|Attach images|画像を添付
+Limpar anexos|Clear attachments|添付をクリア
+Nenhuma imagem anexada|No images attached|画像の添付なし
+Enviar|Send|送信
+Parar geração|Stop generation|生成を停止
+Conecte o Ollama|Connect to Ollama|Ollamaに接続
+Inicie o Ollama no seu computador. Depois, abra Gerenciar modelos para tentar a conexão novamente.|Start Ollama on your computer, then open Manage models to retry the connection.|パソコンでOllamaを起動し、「モデルを管理」から接続を再試行してください。
+Baixe seu primeiro modelo|Download your first model|最初のモデルをダウンロード
+Abra Gerenciar modelos e escolha um modelo do Ollama para conversar.|Open Manage models and choose an Ollama model to chat with.|「モデルを管理」を開き、会話に使うOllamaモデルを選んでください。
+Comece uma conversa|Start a conversation|会話を始める
+O modelo selecionado acima está pronto para o seu primeiro chat.|The selected model is ready for your first chat.|上で選択したモデルでチャットを始められます。
+Criar conversa|Create chat|チャットを作成
+Chat em branco|Blank chat|空のチャット
+Conversa rápida|Quick chat|クイックチャット
+Programador|Programmer|プログラマー
+Professor|Teacher|先生
+Biblioteca de personas…|Persona library…|ペルソナライブラリ…
+Biblioteca de personas|Persona library|ペルソナライブラリ
+Modelo preferido indisponível|Preferred model unavailable|優先モデルが利用できません
+Modelo indisponível|Model unavailable|モデルが利用できません
+Nenhum modelo Ollama disponivel.|No Ollama model is available.|利用できるOllamaモデルがありません。
+Selecione um modelo instalado para jogar.|Select an installed model to play.|プレイするにはインストール済みのモデルを選んでください。
+Resumir|Summarize|要約する
+Explicar melhor|Explain more clearly|詳しく説明する
+Dar exemplo|Give an example|例を挙げる
+Pedir à IA ▾|Ask AI ▾|AIに依頼 ▾
+Copiar|Copy|コピー
+Ouvir|Listen|読み上げ
+Copiar código|Copy code|コードをコピー
+Continuar|Continue|続ける
+Você|You|あなた
+IA|AI|AI
+IA (geração interrompida)|AI (generation stopped)|AI（生成を停止しました）
+Gerenciador de modelos|Model manager|モデル管理
+Nome do modelo no Ollama|Ollama model name|Ollamaのモデル名
+Modelo instalado|Installed model|インストール済みモデル
+Tamanho|Size|サイズ
+Ex.: qwen3.5:2b|e.g. qwen3.5:2b|例：qwen3.5:2b
+Baixar|Download|ダウンロード
+Atualizar lista|Refresh list|一覧を更新
+Indisponível|Unavailable|利用不可
+Carregando modelos…|Loading models…|モデルを読み込み中…
+Baixando arquivos do modelo…|Downloading model files…|モデルファイルをダウンロード中…
+Atualizando lista de modelos…|Refreshing the model list…|モデル一覧を更新中…
+Preparando ou verificando o modelo…|Preparing or verifying the model…|モデルを準備または検証中…
+Nenhum modelo instalado.|No models installed.|インストール済みモデルがありません。
+Salvar persona do chat atual…|Save persona from this chat…|このチャットのペルソナを保存…
+Gerenciar|Manage|管理
+Renomear…|Rename…|名前を変更…
+Duplicar…|Duplicate…|複製…
+Alterar modelo preferido…|Change preferred model…|優先モデルを変更…
+Atualizar com as configurações do chat atual|Update from this chat's settings|現在のチャット設定で更新
+Excluir…|Delete…|削除…
+Criar novo chat|Create new chat|新しいチャットを作成
+Salve a persona de um chat para reutilizá-la em novas conversas.|Save a chat persona to use it in new conversations.|チャットのペルソナを保存すると、新しい会話で再利用できます。
+Nome da persona|Persona name|ペルソナ名
+Digite um nome para a persona.|Enter a name for the persona.|ペルソナ名を入力してください。
+Salvar na biblioteca|Save to library|ライブラリに保存
+Modelo preferido|Preferred model|優先モデル
+Selecione ou digite o nome do modelo Ollama:|Select or enter an Ollama model name:|Ollamaモデル名を選択または入力：
+Digite ou selecione um modelo.|Enter or select a model.|モデルを入力または選択してください。
+Renomear persona|Rename persona|ペルソナ名を変更
+Duplicar persona|Duplicate persona|ペルソナを複製
+Atualizar persona|Update persona|ペルソナを更新
+Excluir persona|Delete persona|ペルソナを削除
+Fechar|Close|閉じる
+Salvar|Save|保存
+Cancelar|Cancel|キャンセル
+Personalizar aparência|Customize appearance|外観をカスタマイズ
+Cor de destaque|Accent color|アクセントカラー
+Nenhuma imagem escolhida|No image selected|画像が選択されていません
+Escolher…|Choose…|選択…
+Imagem|Image|画像
+Restaurar padrões|Restore defaults|既定値に戻す
+Imagem inválida|Invalid image|無効な画像
+Não foi possível carregar essa imagem.|This image could not be loaded.|この画像を読み込めませんでした。
+Idioma|Language|言語
+Voz instalada|Installed voice|インストール済みの音声
+Velocidade|Speed|速度
+Tom|Pitch|高さ
+Volume|Volume|音量
+Testar voz|Test voice|音声をテスト
+Voz|Voice|音声
+Nova partida|New game|新しいゲーム
+Xadrez contra o modelo|Chess against the model|モデルと対局
+Brancas|White|白
+Pretas|Black|黒
+Jogar de|Play as|手番
+Tentar lance novamente|Retry move|指し手を再試行
+Lances da partida|Move history|棋譜
+Seu mapa indica a forma. O sensor do copiloto indica a cor.|Your map shows the shape. Your copilot's sensor shows the color.|地図は形を、相棒のセンサーは色を示します。
+Conversa com o copiloto|Copilot conversation|相棒との会話
+Mensagem para o copiloto|Message to copilot|相棒へのメッセージ
+Ex.: Meu mapa mostra um círculo. Qual cor você vê?|e.g. My map shows a circle. What color do you see?|例：地図には丸があります。何色が見えますか？
+Consultar copiloto|Ask copilot|相棒に聞く
+Copiloto|Copilot|相棒
+Qual cor aparece no seu sensor?|What color does your sensor show?|センサーには何色が表示されていますか？
+Consulte o copiloto antes de escolher uma porta.|Ask your copilot before choosing a door.|扉を選ぶ前に相棒に聞いてください。
+Aguardando o copiloto…|Waiting for your copilot…|相棒の返答を待っています…
+Combine a forma do mapa com a cor do sensor.|Match the map's shape with the sensor's color.|地図の形とセンサーの色を組み合わせてください。
+Essa porta não abre. Confira as duas pistas e tente outra.|That door won't open. Check both clues and try again.|その扉は開きません。両方のヒントを確認して再試行してください。
+Saída encontrada!|Exit found!|出口を発見！
+Vocês abriram as três passagens da estação juntos.|Together, you opened all three passages.|協力して3つの通路を開きました。
+Partida concluída. Se quiser jogar de novo, escolha Nova partida.|Game complete. Choose New game to play again.|クリアしました。「新しいゲーム」で再プレイできます。
+Observatório|Observatory|観測所
+Jardim lunar|Lunar garden|月の庭園
+Hangar|Hangar|格納庫
+Círculo|Circle|丸
+Triângulo|Triangle|三角
+Estrela|Star|星
+Quadrado|Square|四角
+Azul|Blue|青
+Verde|Green|緑
+Roxo|Purple|紫
+Setor {number} de {total} · {name}|Sector {number} of {total} · {name}|区画 {number}/{total} · {name}
+Seu mapa: procure o símbolo {shape}.|Your map: look for the {shape} symbol.|地図：{shape}の記号を探してください。
+Baixando {model}…|Downloading {model}…|{model}をダウンロード中…
+{model} baixado.|{model} downloaded.|{model}のダウンロードが完了しました。
+O modelo {model} não aparece na lista de modelos instalados.|{model} is missing from the list of installed models.|{model}はインストール済みモデル一覧にありません。
+O modelo {model} não está disponível no Ollama.|{model} is not available in Ollama.|{model}はOllamaで利用できません。
+Modelo preferido: {model} · Temperatura {temperature:g}|Preferred model: {model} · Temperature {temperature:g}|優先モデル：{model} · 温度 {temperature:g}
+Deseja excluir este chat e suas mensagens?|Delete this chat and its messages?|このチャットとメッセージを削除しますか？
+Crie um chat antes de enviar uma mensagem.|Create a chat before sending a message.|メッセージを送る前にチャットを作成してください。
+Falha ao gerar resposta.|Could not generate a reply.|回答を生成できませんでした。
+Erro|Error|エラー
+Aguardando resposta do modelo...|Waiting for the model to reply…|モデルの回答を待っています…
+Aguardando pensamento do modelo...|Waiting for model reasoning…|モデルの推論を待っています…
+Interrompendo a geração...|Stopping generation…|生成を停止中…
+Resposta copiada.|Reply copied.|回答をコピーしました。
+Código copiado.|Code copied.|コードをコピーしました。
+Última resposta copiada.|Last reply copied.|最後の回答をコピーしました。
+Texto não encontrado nesta conversa.|Text not found in this chat.|このチャットに該当するテキストはありません。
+Correspondência encontrada.|Match found.|一致するテキストが見つかりました。
+Digite o texto que deseja localizar.|Enter text to find.|検索するテキストを入力してください。
+Nome inválido|Invalid name|無効な名前
+O nome não pode ficar vazio.|The name cannot be empty.|名前を入力してください。
+Falha ao exportar|Export failed|エクスポートに失敗しました
+Falha ao exportar backup|Backup export failed|バックアップのエクスポートに失敗しました
+Falha ao importar backup|Backup import failed|バックアップのインポートに失敗しました
+Backup importado|Backup imported|バックアップをインポートしました
+Tema|Theme|テーマ
+Fonte das conversas|Chat font|チャットのフォント
+Padrão do sistema|System default|システムの既定値
+Tamanho do texto|Text size|文字サイズ
+Espaçamento|Spacing|間隔
+Barra lateral|Sidebar|サイドバー
+Esquerda|Left|左
+Direita|Right|右
+Estilo|Style|スタイル
+Enquadramento|Fit|表示方法
+Esticar|Stretch|引き伸ばす
+Encaixar imagem inteira|Fit entire image|画像全体を表示
+Preencher sem distorcer|Fill without distortion|縦横比を保って埋める
+Opacidade da imagem|Image opacity|画像の不透明度
+Imagem de fundo|Background image|背景画像
+Seguir o sistema|Follow system|システム設定に従う
+Claro|Light|ライト
+Escuro|Dark|ダーク
+Meia-noite|Midnight|ミッドナイト
+Sépia|Sepia|セピア
+Floresta|Forest|フォレスト
+Compacto|Compact|コンパクト
+Confortável|Comfortable|標準
+Espaçoso|Spacious|ゆったり
+Escolher cor de destaque|Choose accent color|アクセントカラーを選ぶ
+Escolher imagem de fundo|Choose background image|背景画像を選ぶ
+Imagens (*.png *.jpg *.jpeg *.bmp *.webp)|Images (*.png *.jpg *.jpeg *.bmp *.webp)|画像 (*.png *.jpg *.jpeg *.bmp *.webp)
+Promoção|Promotion|昇格
+Escolha a nova peça|Choose the new piece|昇格する駒を選択
+Casa vazia|Empty square|空きマス
+O modelo sugeriu um lance ilegal. Tente novamente.|The model suggested an illegal move. Try again.|モデルが無効な手を提案しました。もう一度お試しください。
+Não foi possível acessar o Ollama.|Could not connect to Ollama.|Ollamaに接続できませんでした。
+O Ollama retornou uma lista de modelos inválida.|Ollama returned an invalid model list.|Ollamaから無効なモデル一覧が返されました。
+A conexão com o Ollama falhou durante o download.|The Ollama connection failed during download.|ダウンロード中にOllamaとの接続が切れました。
+O Ollama retornou um progresso inválido.|Ollama returned invalid progress data.|Ollamaから無効な進捗情報が返されました。
+O Ollama encerrou o download sem confirmar a conclusão.|Ollama ended the download without confirming completion.|完了が確認されないままOllamaがダウンロードを終了しました。
+Falha ao atualizar a lista.|Could not refresh the list.|一覧を更新できませんでした。
+O copiloto voltou sem resposta. Tente consultar de novo.|The copilot did not reply. Try asking again.|相棒から応答がありません。もう一度聞いてください。
+Não foi possível ler a resposta do copiloto. Tente novamente.|Could not read the copilot's reply. Try again.|相棒の返信を読み取れませんでした。もう一度お試しください。
+Voz indisponível|Voice unavailable|音声を利用できません
+Vozes indisponíveis|Voices unavailable|利用できる音声がありません
+Não há um mecanismo de voz instalado.|No speech engine is installed.|音声エンジンがインストールされていません。
+O mecanismo de voz não encontrou idiomas instalados.|The speech engine found no installed languages.|音声エンジンで利用できる言語が見つかりませんでした。
+Falha na leitura|Read-aloud failed|読み上げに失敗しました
+Resposta vazia|Empty reply|空の回答
+O modelo terminou sem retornar texto.|The model finished without returning text.|テキストが返されないままモデルが終了しました。
+Nova tentativa|Retry|再試行
+Geração interrompida.|Generation stopped.|生成を停止しました。
+Chat|Chat|チャット
+Sem anexos|No attachments|添付なし
+O tabuleiro precisa do Chessnut. Reinstale as dependências com pip install -e .|Chess requires Chessnut. Reinstall dependencies with pip install -e .|チェスにはChessnutが必要です。pip install -e . で依存関係を再インストールしてください。
+Atalho|Shortcut|ショートカット
+A conversa vinculada a este atalho não existe mais.|The chat linked to this shortcut no longer exists.|このショートカットに対応するチャットはありません。
+Criar atalho|Create shortcut|ショートカットを作成
+Selecione uma conversa antes de criar o atalho.|Select a chat before creating a shortcut.|先にチャットを選択してください。
+Falha ao criar atalho|Could not create shortcut|ショートカットを作成できませんでした
+Atalho criado|Shortcut created|ショートカットを作成しました
+Não há um mecanismo de voz instalado. Instale e configure o Speech Dispatcher com vozes disponíveis.|No speech engine is installed. Install and configure Speech Dispatcher with voices.|音声エンジンがありません。Speech Dispatcherをインストールし、音声を設定してください。
+Não há um mecanismo de voz instalado. Instale e configure o Speech Dispatcher com uma voz em português.|No speech engine is installed. Install and configure Speech Dispatcher with a voice.|音声エンジンがありません。Speech Dispatcherをインストールし、音声を設定してください。
+Ler respostas automaticamente|Read replies automatically|回答を自動で読み上げ
+Selecione uma conversa antes de escolher uma voz.|Select a chat before choosing a voice.|音声を選ぶ前にチャットを選択してください。
+Usar a voz padrão|Use default voice|既定の音声を使用
+Voz inválida|Invalid voice|無効な音声
+Escolha uma voz instalada ou use a voz padrão.|Choose an installed voice or use the default voice.|インストール済みの音声か既定の音声を選んでください。
+Escolher ícone da IA|Choose AI icon|AIアイコンを選択
+Falha ao anexar a imagem da área de transferência.|Could not attach the clipboard image.|クリップボードの画像を添付できませんでした。
+Não foi possível excluir uma cópia temporária.|Could not delete a temporary copy.|一時コピーを削除できませんでした。
+Selecione uma conversa.|Select a chat.|チャットを選択してください。
+Markdown (*.md);;Texto simples (*.txt)|Markdown (*.md);;Plain text (*.txt)|Markdown (*.md);;プレーンテキスト (*.txt)
+Backup OPENpersona (*.json)|OPENpersona backup (*.json)|OPENpersonaバックアップ (*.json)
+Importar backup completo|Import full backup|完全バックアップをインポート
+Copiar resposta|Copy reply|回答をコピー
+Ainda não há resposta para copiar.|There is no reply to copy yet.|コピーできる回答がまだありません。
+Ouvir resposta|Read reply aloud|回答を読み上げ
+Ainda não há uma resposta para ouvir.|There is no reply to read yet.|読み上げる回答がまだありません。
+Não há uma mensagem recente do usuário para responder novamente.|There is no recent user message to answer again.|再回答できる最近のユーザーメッセージがありません。
+Pare a geração antes de excluir esta conversa.|Stop generation before deleting this chat.|チャットを削除する前に生成を停止してください。
+Nenhum mecanismo de voz está disponível. Confira Configurar voz.|No speech engine is available. Check Voice settings.|音声エンジンが利用できません。音声設定を確認してください。
+Não há resposta interrompida para continuar.|There is no interrupted reply to continue.|再開できる途中の回答がありません。
+Falha ao carregar imagem|Could not load image|画像を読み込めませんでした
+A geração falhou. O trecho recebido foi salvo e pode ser retomado.|Generation failed. The partial reply was saved and can be resumed.|生成に失敗しました。途中の回答は保存され、再開できます。
+Sua vez.|Your turn.|あなたの番です。
+Você está em xeque. Escolha um lance.|You are in check. Choose a move.|チェックです。指し手を選んでください。
+Nenhum modelo do Ollama disponível.|No Ollama model is available.|利用できるOllamaモデルがありません。
+{model} está escolhendo um lance…|{model} is choosing a move…|{model}が指し手を選んでいます…
+Vez de {model}.|{model}'s turn.|{model}の番です。
+Rei|King|キング
+Dama|Queen|クイーン
+Torre|Rook|ルーク
+Bispo|Bishop|ビショップ
+Cavalo|Knight|ナイト
+Peão|Pawn|ポーン
+Empate por afogamento.|Draw by stalemate.|ステイルメイトで引き分けです。
+Empate por repetição de posição.|Draw by repetition.|同一局面の反復で引き分けです。
+Empate pela regra dos 75 lances.|Draw by the 75-move rule.|75手ルールで引き分けです。
+Empate por material insuficiente.|Draw by insufficient material.|戦力不足で引き分けです。
+Xeque-mate. As brancas venceram.|Checkmate. White wins.|チェックメイト。白の勝ちです。
+Xeque-mate. As pretas venceram.|Checkmate. Black wins.|チェックメイト。黒の勝ちです。
+Criar ramificação|Create branch|分岐を作成
+Ramificação de: {title}|Branch of: {title}|分岐元：{title}
+Aguarde ou pare a geração antes de criar uma ramificação.|Wait for generation to finish or stop it before creating a branch.|生成が終わるまで待つか、停止してから分岐を作成してください。
+Envie ou limpe o rascunho e os anexos antes de criar uma ramificação.|Send or clear your draft and attachments before creating a branch.|下書きと添付を送信するかクリアしてから分岐を作成してください。
+Não foi possível criar a ramificação.|Could not create the branch.|分岐を作成できませんでした。
+O modelo {model} está indisponível. Escolha outro ou abra Gerenciar modelos.|The model {model} is unavailable. Choose another model or open Manage models.|モデル {model} は利用できません。別のモデルを選ぶか、「モデルを管理」を開いてください。
+Ramificação criada.|Branch created.|分岐を作成しました。
+""".strip().splitlines()
+    )
+}

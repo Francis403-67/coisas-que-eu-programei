@@ -18,6 +18,7 @@ from uuid import uuid4
 from PySide6.QtCore import QIODevice, QLocale, QObject, QSaveFile, QSignalBlocker, QSize, QThread, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QFont,
     QIcon,
     QImage,
@@ -58,6 +59,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from chat_local.i18n import LANGUAGES, configure_language, save_language, saved_language, tr
 from chat_local.appearance import AppearanceDialog, AppearanceRoot, DENSITIES, THEMES, window_styles
 from chat_local.attachments import AttachmentPreview, MessageComposer
 from chat_local.database import Database
@@ -75,6 +77,12 @@ DEFAULT_RESPONSE_INSTRUCTION = (
     "sobre o próprio processo. Se precisar de informação, faça uma pergunta objetiva. "
     "Quando já tiver respondido, encerre."
 )
+
+FOLLOW_UPS = {
+    "summarize": ("Resumir", "Resuma sua última resposta em até três pontos."),
+    "clarify": ("Explicar melhor", "Explique sua última resposta com palavras mais simples."),
+    "example": ("Dar exemplo", "Dê um exemplo prático do que você explicou na última resposta."),
+}
 
 MARKDOWN_FEATURES = (
     QTextDocument.MarkdownFeature.MarkdownDialectGitHub
@@ -294,6 +302,8 @@ class MainWindow(QMainWindow):
         self.attachments_dir = self.data_dir / "attachments"
         self.database = Database(self.data_dir / "chat-local.sqlite3")
         self.ollama = OllamaClient()
+        self.installed_models: list[str] = []
+        self.ollama_unreachable = False
         self.chat_id = None
         self.worker_thread = None
         self.worker = None
@@ -326,113 +336,93 @@ class MainWindow(QMainWindow):
         sidebar = QVBoxLayout(sidebar_panel)
         sidebar.setContentsMargins(0, 0, 0, 0)
         self.chat_search = QLineEdit()
-        self.chat_search.setPlaceholderText("Buscar conversas...")
+        self.chat_search.setPlaceholderText(tr("Buscar conversas..."))
         self.chat_search.textChanged.connect(self.load_chats)
         self.chat_list = QListWidget()
         self.chat_list.setIconSize(QSize(32, 32))
         self.chat_list.itemClicked.connect(self.open_chat)
-        self.favorite_chat_button = QPushButton("☆ Favoritar conversa")
+        self.favorite_chat_button = QPushButton(tr("☆ Favoritar conversa"))
         self.favorite_chat_button.setCheckable(True)
         self.favorite_chat_button.clicked.connect(self.toggle_chat_favorite)
-        self.new_chat_button = QPushButton("+ Novo chat")
+        self.new_chat_button = QPushButton(tr("+ Novo chat"))
         self.new_chat_button.setObjectName("newChatButton")
         self.new_chat_button.clicked.connect(self.open_new_chat_menu)
-        rename_chat_button = QPushButton("Renomear chat")
-        rename_chat_button.clicked.connect(self.rename_chat)
-        delete_chat_button = QPushButton("Excluir chat")
-        delete_chat_button.clicked.connect(self.delete_chat)
-        shortcut_button = QPushButton("Criar atalho na Área de Trabalho")
-        shortcut_button.clicked.connect(self.create_desktop_shortcut)
-        export_button = QPushButton("Exportar conversa")
-        export_button.clicked.connect(self.export_current_chat)
-        backup_export_button = QPushButton("Exportar backup completo")
-        backup_export_button.clicked.connect(self.export_full_backup)
-        backup_import_button = QPushButton("Importar backup")
-        backup_import_button.clicked.connect(self.import_full_backup)
-        copy_button = QPushButton("Copiar última resposta")
-        copy_button.clicked.connect(self.copy_last_response)
-        self.speak_button = QPushButton("Ouvir última resposta")
-        self.speak_button.clicked.connect(self.speak_last_response)
-        self.stop_speech_button = QPushButton("Parar áudio")
+        conversation_button = QPushButton(tr("Conversa"))
+        conversation_menu = QMenu(conversation_button)
+        conversation_menu.addAction(tr("Renomear chat"), self.rename_chat)
+        conversation_menu.addAction(tr("Criar atalho na Área de Trabalho"), self.create_desktop_shortcut)
+        conversation_menu.addAction(tr("Exportar conversa"), self.export_current_chat)
+        conversation_menu.addSeparator()
+        conversation_menu.addAction(tr("Copiar última resposta"), self.copy_last_response)
+        conversation_menu.addAction(tr("Ouvir última resposta"), self.speak_last_response)
+        conversation_menu.addAction(tr("Regenerar resposta"), self.regenerate_response)
+        conversation_menu.addSeparator()
+        conversation_menu.addAction(tr("Excluir chat"), self.delete_chat)
+        conversation_button.setMenu(conversation_menu)
+
+        self.stop_speech_button = QPushButton(tr("Parar áudio"))
         self.stop_speech_button.clicked.connect(self.stop_speech)
         self.stop_speech_button.setEnabled(False)
-        configure_voice_button = QPushButton("Configurar voz")
-        configure_voice_button.clicked.connect(self.open_voice_settings)
-        regenerate_button = QPushButton("Regenerar resposta")
-        regenerate_button.clicked.connect(self.regenerate_response)
         sidebar.addWidget(self.chat_search)
         sidebar.addWidget(self.new_chat_button)
         sidebar.addWidget(self.favorite_chat_button)
         sidebar.addWidget(self.chat_list)
-        sidebar.addWidget(rename_chat_button)
-        sidebar.addWidget(shortcut_button)
-        sidebar.addWidget(export_button)
-        sidebar.addWidget(backup_export_button)
-        sidebar.addWidget(backup_import_button)
-        sidebar.addWidget(copy_button)
-        sidebar.addWidget(self.speak_button)
+        sidebar.addWidget(conversation_button)
         sidebar.addWidget(self.stop_speech_button)
-        sidebar.addWidget(configure_voice_button)
-        sidebar.addWidget(regenerate_button)
-        self.continue_button = QPushButton("Continuar resposta")
+        self.continue_button = QPushButton(tr("Continuar resposta"))
         self.continue_button.clicked.connect(self.continue_response)
         self.continue_button.setEnabled(False)
         self.continue_button.hide()
         self.simple_mode_hidden_widgets = [
             self.chat_search,
             self.favorite_chat_button,
-            rename_chat_button,
-            shortcut_button,
-            export_button,
-            backup_export_button,
-            backup_import_button,
-            copy_button,
-            self.speak_button,
-            self.stop_speech_button,
-            configure_voice_button,
-            regenerate_button,
-            delete_chat_button,
+            conversation_button,
         ]
-        sidebar.addWidget(delete_chat_button)
 
         content = QVBoxLayout()
         model_layout = QHBoxLayout()
-        model_layout.addWidget(QLabel("Modelo"))
+        model_layout.addWidget(QLabel(tr("Modelo")))
         self.model_combo = QComboBox()
         model_layout.addWidget(self.model_combo, 1)
-        manage_models_button = QPushButton("Gerenciar modelos")
-        manage_models_button.clicked.connect(self.open_model_manager)
+        manage_models_button = QPushButton(tr("Gerenciar modelos"))
+        manage_models_button.clicked.connect(lambda: self.open_model_manager())
         model_layout.addWidget(manage_models_button)
-        save_button = QPushButton("Salvar persona")
-        save_button.clicked.connect(self.save_persona)
-        model_layout.addWidget(save_button)
-        appearance_button = QPushButton("Aparência")
-        appearance_button.clicked.connect(self.open_appearance_settings)
-        model_layout.addWidget(appearance_button)
-        games_button = QPushButton("Jogos")
-        games_menu = QMenu(games_button)
-        games_menu.addAction("Xadrez", self.open_chess)
-        games_menu.addAction("Estação em Dupla", self.open_coop_game)
-        games_button.setMenu(games_menu)
-        model_layout.addWidget(games_button)
-        self.simple_mode_button = QPushButton("Modo simples")
+        self.persona_toggle = QPushButton(tr("Persona"))
+        self.persona_toggle.setCheckable(True)
+        model_layout.addWidget(self.persona_toggle)
+        tools_button = QPushButton(tr("Ferramentas"))
+        tools_menu = QMenu(tools_button)
+        tools_menu.addAction(tr("Salvar persona"), self.save_persona)
+        tools_menu.addAction(tr("Aparência"), self.open_appearance_settings)
+        tools_menu.addAction(tr("Idioma da interface"), self.choose_interface_language)
+        tools_menu.addAction(tr("Configurar voz"), self.open_voice_settings)
+        tools_menu.addSeparator()
+        tools_menu.addAction(tr("Exportar backup completo"), self.export_full_backup)
+        tools_menu.addAction(tr("Importar backup"), self.import_full_backup)
+        tools_menu.addSeparator()
+        tools_menu.addAction(tr("Xadrez"), self.open_chess)
+        tools_menu.addAction(tr("Estação em Dupla"), self.open_coop_game)
+        tools_button.setMenu(tools_menu)
+        model_layout.addWidget(tools_button)
+        self.simple_mode_button = QPushButton(tr("Modo simples"))
         self.simple_mode_button.setCheckable(True)
         self.simple_mode_button.toggled.connect(self.set_simple_mode)
         model_layout.addWidget(self.simple_mode_button)
-        self.simple_mode_hidden_widgets.extend([save_button, appearance_button])
+        self.simple_mode_hidden_widgets.append(self.persona_toggle)
 
         self.persona_panel = QWidget()
+        self.persona_toggle.toggled.connect(self.persona_panel.setVisible)
         persona = QFormLayout(self.persona_panel)
         self.title_edit = QLineEdit()
         self.system_edit = QTextEdit()
         self.system_edit.setFixedHeight(64)
         icon_controls = QHBoxLayout()
-        self.icon_preview = QLabel("Sem ícone")
+        self.icon_preview = QLabel(tr("Sem ícone"))
         self.icon_preview.setFixedSize(56, 56)
         self.icon_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        choose_icon_button = QPushButton("Escolher imagem")
+        choose_icon_button = QPushButton(tr("Escolher imagem"))
         choose_icon_button.clicked.connect(self.choose_icon)
-        clear_icon_button = QPushButton("Remover")
+        clear_icon_button = QPushButton(tr("Remover"))
         clear_icon_button.clicked.connect(lambda: self.set_icon_path(""))
         icon_controls.addWidget(self.icon_preview)
         icon_controls.addWidget(choose_icon_button)
@@ -442,19 +432,19 @@ class MainWindow(QMainWindow):
         self.temperature_edit.setRange(0, 2)
         self.temperature_edit.setSingleStep(0.1)
         self.temperature_edit.setValue(0.7)
-        persona.addRow("Nome", self.title_edit)
-        persona.addRow("Ícone da IA", icon_controls)
-        persona.addRow("Instrucoes", self.system_edit)
-        persona.addRow("Temperatura", self.temperature_edit)
-        self.fast_mode_checkbox = QCheckBox("Resposta direta")
-        self.fast_mode_checkbox.setToolTip("Pede ao Ollama para responder sem pensamento estendido.")
+        persona.addRow(tr("Nome"), self.title_edit)
+        persona.addRow(tr("Ícone da IA"), icon_controls)
+        persona.addRow(tr("Instrucoes"), self.system_edit)
+        persona.addRow(tr("Temperatura"), self.temperature_edit)
+        self.fast_mode_checkbox = QCheckBox(tr("Resposta direta"))
+        self.fast_mode_checkbox.setToolTip(tr("Pede ao Ollama para responder sem pensamento estendido."))
         self.fast_mode_checkbox.toggled.connect(self.set_fast_mode)
         self.block_repetitive_thinking_checkbox = QCheckBox(
-            "Recuperar travamentos"
+            tr("Recuperar travamentos")
         )
         self.block_repetitive_thinking_checkbox.setToolTip(
-            "Tenta novamente em modo direto se o pensamento se repetir, ultrapassar o limite "
-            "ou terminar sem resposta."
+            tr("Tenta novamente em modo direto se o pensamento se repetir, ultrapassar o limite "
+            "ou terminar sem resposta.")
         )
         self.block_repetitive_thinking_checkbox.setChecked(True)
         self.block_repetitive_thinking_checkbox.toggled.connect(
@@ -464,10 +454,10 @@ class MainWindow(QMainWindow):
         generation_options.addWidget(self.fast_mode_checkbox)
         generation_options.addWidget(self.block_repetitive_thinking_checkbox)
         generation_options.addStretch()
-        persona.addRow("Geração", generation_options)
-        self.persona_voice_button = QPushButton("Voz da persona: padrão")
+        persona.addRow(tr("Geração"), generation_options)
+        self.persona_voice_button = QPushButton(tr("Voz da persona: padrão"))
         self.persona_voice_button.clicked.connect(self.open_persona_voice_settings)
-        persona.addRow("Voz da persona", self.persona_voice_button)
+        persona.addRow(tr("Voz da persona"), self.persona_voice_button)
 
         self.messages_edit = ConversationView()
         self.messages_edit.setReadOnly(True)
@@ -479,12 +469,12 @@ class MainWindow(QMainWindow):
         message_search_row = QHBoxLayout(self.message_search_panel)
         message_search_row.setContentsMargins(0, 0, 0, 0)
         self.message_search_edit = QLineEdit()
-        self.message_search_edit.setPlaceholderText("Buscar nesta conversa...")
+        self.message_search_edit.setPlaceholderText(tr("Buscar nesta conversa..."))
         self.message_search_edit.textChanged.connect(self.reset_message_search)
         self.message_search_edit.returnPressed.connect(self.find_next_message_match)
-        previous_match_button = QPushButton("Anterior")
+        previous_match_button = QPushButton(tr("Anterior"))
         previous_match_button.clicked.connect(self.find_previous_message_match)
-        next_match_button = QPushButton("Próximo")
+        next_match_button = QPushButton(tr("Próximo"))
         next_match_button.clicked.connect(self.find_next_message_match)
         message_search_row.addWidget(self.message_search_edit, 1)
         message_search_row.addWidget(previous_match_button)
@@ -493,7 +483,7 @@ class MainWindow(QMainWindow):
         self.thinking_panel = QWidget()
         thinking_layout = QVBoxLayout(self.thinking_panel)
         thinking_layout.setContentsMargins(0, 0, 0, 0)
-        self.thinking_toggle = QPushButton("Pensamento do modelo")
+        self.thinking_toggle = QPushButton(tr("Pensamento do modelo"))
         self.thinking_toggle.setCheckable(True)
         self.thinking_toggle.setEnabled(False)
         self.thinking_edit = QTextEdit()
@@ -504,29 +494,29 @@ class MainWindow(QMainWindow):
         thinking_layout.addWidget(self.thinking_toggle)
         thinking_layout.addWidget(self.thinking_edit)
         self.simple_mode_hidden_widgets.extend(
-            [self.persona_panel, self.message_search_panel]
+            [self.message_search_panel]
         )
         self.input_edit = MessageComposer()
         self.input_edit.setObjectName("inputEdit")
-        self.input_edit.setPlaceholderText("Escreva uma mensagem ou arraste uma imagem…")
+        self.input_edit.setPlaceholderText(tr("Escreva uma mensagem ou arraste uma imagem…"))
         self.input_edit.image_files_added.connect(self.add_message_images)
         self.input_edit.clipboard_image_added.connect(self.add_clipboard_image)
         self.default_chat_font = self.messages_edit.font()
         attachment_row = QHBoxLayout()
-        attach_button = QPushButton("Anexar imagens")
+        attach_button = QPushButton(tr("Anexar imagens"))
         attach_button.clicked.connect(self.choose_message_images)
-        clear_attachments_button = QPushButton("Limpar anexos")
+        clear_attachments_button = QPushButton(tr("Limpar anexos"))
         clear_attachments_button.clicked.connect(self.clear_pending_images)
-        self.attachment_label = QLabel("Nenhuma imagem anexada")
+        self.attachment_label = QLabel(tr("Nenhuma imagem anexada"))
         self.attachment_preview = AttachmentPreview()
         self.attachment_preview.remove_requested.connect(self.remove_pending_image)
         attachment_row.addWidget(attach_button)
         attachment_row.addWidget(clear_attachments_button)
         attachment_row.addWidget(self.attachment_label, 1)
-        self.send_button = QPushButton("Enviar")
+        self.send_button = QPushButton(tr("Enviar"))
         self.send_button.setObjectName("sendButton")
         self.send_button.clicked.connect(self.send_message)
-        self.abort_button = QPushButton("Parar geração")
+        self.abort_button = QPushButton(tr("Parar geração"))
         self.abort_button.clicked.connect(self.abort_generation)
         self.abort_button.hide()
         self.status_label = QLabel("")
@@ -543,29 +533,68 @@ class MainWindow(QMainWindow):
             self.speech.stateChanged.connect(self.on_speech_state_changed)
 
         content.addLayout(model_layout)
-        content.addWidget(self.persona_panel)
-        content.addWidget(self.thinking_panel)
-        content.addWidget(self.message_search_panel)
-        content.addWidget(self.messages_edit, 1)
-        content.addLayout(attachment_row)
-        content.addWidget(self.attachment_preview)
-        content.addWidget(self.input_edit)
+        self.welcome_panel = QWidget()
+        welcome_layout = QVBoxLayout(self.welcome_panel)
+        welcome_layout.addStretch()
+        self.welcome_title = QLabel()
+        title_font = self.welcome_title.font()
+        title_font.setPointSize(20)
+        title_font.setBold(True)
+        self.welcome_title.setFont(title_font)
+        self.welcome_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        welcome_layout.addWidget(self.welcome_title)
+        self.welcome_instruction = QLabel()
+        self.welcome_instruction.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.welcome_instruction.setWordWrap(True)
+        welcome_layout.addWidget(self.welcome_instruction)
+        self.welcome_action = QPushButton()
+        self.welcome_action.clicked.connect(self.start_from_welcome)
+        welcome_layout.addWidget(self.welcome_action, alignment=Qt.AlignmentFlag.AlignHCenter)
+        welcome_layout.addStretch()
+        content.addWidget(self.welcome_panel, 1)
+
+        self.chat_panel = QWidget()
+        chat_layout = QVBoxLayout(self.chat_panel)
+        chat_layout.setContentsMargins(0, 0, 0, 0)
+        chat_layout.addWidget(self.persona_panel)
+        chat_layout.addWidget(self.thinking_panel)
+        chat_layout.addWidget(self.message_search_panel)
+        chat_layout.addWidget(self.messages_edit, 1)
+        chat_layout.addLayout(attachment_row)
+        chat_layout.addWidget(self.attachment_preview)
+        chat_layout.addWidget(self.input_edit)
         send_controls = QHBoxLayout()
         send_controls.addWidget(self.send_button)
         send_controls.addWidget(self.continue_button)
         send_controls.addWidget(self.abort_button)
-        content.addLayout(send_controls)
+        chat_layout.addLayout(send_controls)
+        content.addWidget(self.chat_panel, 1)
         content.addWidget(self.status_label)
 
         layout.addWidget(sidebar_panel, 1)
         layout.addLayout(content, 3)
         self.sidebar_layout = sidebar
         self.content_layout = content
+        self.chat_layout = chat_layout
 
         self.apply_appearance()
         self.apply_simple_mode()
         self.load_models()
         self.load_chats()
+
+    def choose_interface_language(self):
+        current = saved_language()
+        selected, accepted = QInputDialog.getItem(
+            self, tr("Idioma da interface"), tr("Idioma da interface"),
+            list(LANGUAGES.values()), list(LANGUAGES).index(current), False,
+        )
+        if accepted and selected in LANGUAGES.values() and selected != LANGUAGES[current]:
+            language = next(code for code, name in LANGUAGES.items() if name == selected)
+            save_language(language)
+            QMessageBox.information(
+                self, tr("Idioma da interface"),
+                tr("O novo idioma será aplicado ao reabrir o aplicativo."),
+            )
 
     def set_simple_mode(self, enabled: bool):
         if enabled and self.chat_search.text():
@@ -579,20 +608,20 @@ class MainWindow(QMainWindow):
         self.simple_mode_button.setChecked(self.simple_mode)
         self.simple_mode_button.blockSignals(was_blocked)
         self.simple_mode_button.setText(
-            "Sair do modo simples" if self.simple_mode else "Modo simples"
+            tr("Sair do modo simples") if self.simple_mode else tr("Modo simples")
         )
         for widget in self.simple_mode_hidden_widgets:
             widget.setVisible(not self.simple_mode)
-        if self.simple_mode:
-            self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
+        self.persona_panel.setVisible(not self.simple_mode and self.persona_toggle.isChecked())
+        self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
 
     def open_coop_game(self):
         from chat_local.coop_game import CoopGameDialog
 
         model = self.model_combo.currentText()
-        if not model:
+        if model not in self.installed_models:
             QMessageBox.information(
-                self, "Estação em Dupla", "Selecione um modelo instalado para jogar.",
+                self, tr("Estação em Dupla"), tr("Selecione um modelo instalado para jogar."),
             )
             return
         dialog = CoopGameDialog(self, self.ollama, model)
@@ -609,8 +638,8 @@ class MainWindow(QMainWindow):
                 if exc.name != "Chessnut":
                     raise
                 QMessageBox.warning(
-                    self, "Xadrez",
-                    "O tabuleiro precisa do Chessnut. Reinstale as dependências com pip install -e .",
+                    self, tr("Xadrez"),
+                    tr("O tabuleiro precisa do Chessnut. Reinstale as dependências com pip install -e ."),
                 )
                 return
             models = [self.model_combo.itemText(index) for index in range(self.model_combo.count())]
@@ -633,7 +662,7 @@ class MainWindow(QMainWindow):
                     }
                 )
             except sqlite3.Error as exc:
-                QMessageBox.warning(self, "Aparência", f"Não foi possível salvar as preferências: {exc}")
+                QMessageBox.warning(self, tr("Aparência"), f"Não foi possível salvar as preferências: {exc}")
             else:
                 self.appearance_settings = self.database.get_appearance_settings()
         self.apply_appearance()
@@ -658,6 +687,7 @@ class MainWindow(QMainWindow):
         self.columns.setSpacing(spacing)
         self.sidebar_layout.setSpacing(min(spacing, 6))
         self.content_layout.setSpacing(spacing)
+        self.chat_layout.setSpacing(spacing)
         self.chat_list.setIconSize(QSize(icon_size, icon_size))
         self.composer_height = editor_height
         self.fit_composer_height()
@@ -670,29 +700,76 @@ class MainWindow(QMainWindow):
             editor.setFont(font)
             editor.document().setDefaultFont(font)
 
-    def open_model_manager(self):
+    def update_welcome(self):
+        has_chat = self.chat_id is not None
+        self.welcome_panel.setVisible(not has_chat)
+        self.chat_panel.setVisible(has_chat)
+        self.persona_toggle.setEnabled(has_chat)
+        if has_chat:
+            return
+
+        if self.ollama_unreachable:
+            title = tr("Conecte o Ollama")
+            instruction = (
+                tr("Inicie o Ollama no seu computador. Depois, abra Gerenciar modelos "
+                "para tentar a conexão novamente.")
+            )
+            action = tr("Gerenciar modelos")
+        elif not self.installed_models:
+            title = tr("Baixe seu primeiro modelo")
+            instruction = tr("Abra Gerenciar modelos e escolha um modelo do Ollama para conversar.")
+            action = tr("Gerenciar modelos")
+        else:
+            title = tr("Comece uma conversa")
+            instruction = tr("O modelo selecionado acima está pronto para o seu primeiro chat.")
+            action = tr("Criar conversa")
+        self.welcome_title.setText(title)
+        self.welcome_instruction.setText(instruction)
+        self.welcome_action.setText(action)
+
+    def start_from_welcome(self):
+        if self.ollama_unreachable or not self.installed_models:
+            self.open_model_manager()
+            return
+        self.create_chat()
+        if self.chat_id is not None:
+            self.input_edit.setFocus()
+
+    def open_model_manager(self, *, preferred_model: str = "") -> list[str] | None:
         dialog = ModelManagerDialog(self, self.ollama)
+        dialog.model_name.setText(preferred_model)
         try:
             dialog.exec()
             if dialog.models is not None:
+                names = [name for name, _ in dialog.models]
+                self.installed_models = names
+                self.ollama_unreachable = False
                 selected = self.model_combo.currentText()
                 with QSignalBlocker(self.model_combo):
                     self.model_combo.clear()
-                    self.model_combo.addItems([name for name, _ in dialog.models])
+                    self.model_combo.addItems(names)
                     if selected and self.model_combo.findText(selected) == -1:
                         self.model_combo.addItem(selected)
                     if selected:
                         self.model_combo.setCurrentText(selected)
+                self.update_welcome()
+                self.status_label.clear()
+                return names
         finally:
             dialog.deleteLater()
 
     def load_models(self):
         try:
             models = self.ollama.list_models()
+            self.installed_models = models
+            self.ollama_unreachable = False
             self.model_combo.clear()
             self.model_combo.addItems(models)
+            self.status_label.clear()
         except OllamaError as exc:
-            QMessageBox.warning(self, "Ollama", str(exc))
+            self.ollama_unreachable = True
+            self.status_label.setText(tr(str(exc)))
+        self.update_welcome()
 
     def load_chats(self, *_):
         selected_chat_id = self.chat_id
@@ -702,8 +779,8 @@ class MainWindow(QMainWindow):
             if selected_chat_id is not None and self.database.get_chat(selected_chat_id) is None:
                 QMessageBox.warning(
                     self,
-                    "Atalho",
-                    "A conversa vinculada a este atalho não existe mais.",
+                    tr("Atalho"),
+                    tr("A conversa vinculada a este atalho não existe mais."),
                 )
                 selected_chat_id = None
         query = self.chat_search.text().strip().casefold()
@@ -729,6 +806,7 @@ class MainWindow(QMainWindow):
             self.chat_list.setCurrentItem(selected_item)
             if selected_item.data(256) != self.chat_id:
                 self.open_chat(selected_item)
+        self.update_welcome()
 
     def toggle_chat_favorite(self, enabled: bool):
         if self.chat_id is None:
@@ -737,30 +815,30 @@ class MainWindow(QMainWindow):
         self.is_favorite = enabled
         self.database.set_chat_favorite(self.chat_id, enabled)
         self.favorite_chat_button.setText(
-            "★ Remover dos favoritos" if enabled else "☆ Favoritar conversa"
+            tr("★ Remover dos favoritos") if enabled else tr("☆ Favoritar conversa")
         )
         self.load_chats()
 
     def open_new_chat_menu(self):
         menu = QMenu(self)
-        menu.addAction("Chat em branco", lambda: self.create_chat())
+        menu.addAction(tr("Chat em branco"), lambda: self.create_chat())
         menu.addSeparator()
         templates = (
             (
-                "Conversa rápida",
+                tr("Conversa rápida"),
                 "Você é uma companhia de conversa leve e natural. Responda com rapidez "
                 "e poucas frases, sem repetir ideias nem fazer introduções longas. "
                 "Faça uma pergunta simples quando quiser manter a conversa.",
                 True,
             ),
             (
-                "Programador",
+                tr("Programador"),
                 "Você é um assistente de programação. Explique soluções com clareza, "
                 "sugira código legível e ajude a investigar erros.",
                 False,
             ),
             (
-                "Professor",
+                tr("Professor"),
                 "Você é um professor paciente. Explique conceitos passo a passo, "
                 "use exemplos simples e adapte a explicação às dúvidas do estudante.",
                 False,
@@ -780,7 +858,7 @@ class MainWindow(QMainWindow):
                 ),
             )
         menu.addSeparator()
-        menu.addAction("Biblioteca de personas…", self.open_persona_library)
+        menu.addAction(tr("Biblioteca de personas…"), self.open_persona_library)
         button = self.sender()
         if isinstance(button, QPushButton):
             menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
@@ -799,15 +877,38 @@ class MainWindow(QMainWindow):
                 "voice_language": self.persona_voice_language,
                 "voice_id": self.persona_voice_id,
             }
-        dialog = PersonaLibrary(self, self.database, self.title_edit.text(), settings)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            template = dialog.selected_template()
-            if template is not None:
-                self.create_chat(template["name"], **template["settings"])
+        dialog = PersonaLibrary(
+            self, self.database, self.title_edit.text(), settings, self.installed_models,
+        )
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                template = dialog.selected_template()
+                if template is not None:
+                    self.create_chat_from_persona(template)
+        finally:
+            dialog.deleteLater()
+
+    def create_chat_from_persona(self, template: dict):
+        model = template["settings"]["model"]
+        if model not in self.installed_models:
+            notice = QMessageBox(self)
+            notice.setWindowTitle(tr("Modelo preferido indisponível"))
+            notice.setIcon(QMessageBox.Icon.Warning)
+            notice.setTextFormat(Qt.TextFormat.PlainText)
+            notice.setText(tr("O modelo {model} não aparece na lista de modelos instalados.").format(model=model))
+            manage = notice.addButton(tr("Gerenciar modelos"), QMessageBox.ButtonRole.ActionRole)
+            notice.addButton(QMessageBox.StandardButton.Cancel)
+            notice.exec()
+            if notice.clickedButton() != manage:
+                return
+            models = self.open_model_manager(preferred_model=model)
+            if models is None or model not in models:
+                return
+        self.create_chat(template["name"], **template["settings"])
 
     def create_chat(
         self,
-        title: str = "Novo chat",
+        title: str | None = None,
         system_prompt: str = "",
         fast_mode: bool = False,
         block_repetitive_thinking: bool = True,
@@ -821,14 +922,14 @@ class MainWindow(QMainWindow):
         if model is None:
             model = self.model_combo.currentText()
         if not model:
-            QMessageBox.warning(self, "Modelo", "Nenhum modelo Ollama disponivel.")
+            QMessageBox.warning(self, tr("Modelo"), tr("Nenhum modelo Ollama disponivel."))
             return
         if self.model_combo.findText(model) < 0:
-            QMessageBox.warning(self, "Modelo indisponível", f"O modelo {model} não está disponível no Ollama.")
+            QMessageBox.warning(self, tr("Modelo indisponível"), tr("O modelo {model} não está disponível no Ollama.").format(model=model))
             return
         self.chat_search.clear()
         chat_id = self.database.create_chat(
-            title,
+            tr("Novo chat") if title is None else title,
             model,
             system_prompt,
             temperature=temperature,
@@ -855,15 +956,15 @@ class MainWindow(QMainWindow):
             return
         title, accepted = QInputDialog.getText(
             self,
-            "Renomear conversa",
-            "Nome da conversa:",
+            tr("Renomear conversa"),
+            tr("Nome da conversa:"),
             text=chat["title"],
         )
         if not accepted:
             return
         title = title.strip()
         if not title:
-            QMessageBox.information(self, "Nome inválido", "O nome não pode ficar vazio.")
+            QMessageBox.information(self, tr("Nome inválido"), tr("O nome não pode ficar vazio."))
             return
         self.database.update_chat(
             self.chat_id,
@@ -885,8 +986,8 @@ class MainWindow(QMainWindow):
         if self.chat_id is None:
             QMessageBox.information(
                 self,
-                "Criar atalho",
-                "Selecione uma conversa antes de criar o atalho.",
+                tr("Criar atalho"),
+                tr("Selecione uma conversa antes de criar o atalho."),
             )
             return
 
@@ -900,14 +1001,14 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(
                 self,
-                "Falha ao criar atalho",
+                tr("Falha ao criar atalho"),
                 f"Não foi possível acessar a Área de Trabalho: {exc}",
             )
             return
 
         safe_name = re.sub(r'[<>:"/\\|?*\n\r]+', "-", chat["title"]).strip(" .")
         if not safe_name:
-            safe_name = "Conversa"
+            safe_name = tr("Conversa")
         shortcut_path = desktop_dir / f"{safe_name}.desktop"
 
         exec_command = (
@@ -932,14 +1033,14 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(
                 self,
-                "Falha ao criar atalho",
+                tr("Falha ao criar atalho"),
                 f"Não foi possível criar o atalho: {exc}",
             )
             return
 
         QMessageBox.information(
             self,
-            "Atalho criado",
+            tr("Atalho criado"),
             f"O atalho foi criado em:\n{shortcut_path}",
         )
 
@@ -965,13 +1066,14 @@ class MainWindow(QMainWindow):
             return
         self.stop_speech()
         self.chat_id = chat_id
+        self.update_welcome()
         self.is_favorite = bool(chat["is_favorite"])
         self.favorite_chat_button.blockSignals(True)
         self.favorite_chat_button.setChecked(bool(chat["is_favorite"]))
         self.favorite_chat_button.setText(
-            "★ Remover dos favoritos"
+            tr("★ Remover dos favoritos")
             if chat["is_favorite"]
-            else "☆ Favoritar conversa"
+            else tr("☆ Favoritar conversa")
         )
         self.favorite_chat_button.blockSignals(False)
         self.title_edit.setText(chat["title"])
@@ -991,9 +1093,15 @@ class MainWindow(QMainWindow):
         self.apply_chat_voice_settings()
         self.set_icon_path(chat["icon_path"])
         self.clear_pending_images()
-        model_index = self.model_combo.findText(chat["model"])
-        if model_index >= 0:
-            self.model_combo.setCurrentIndex(model_index)
+        model = chat["model"]
+        self.model_combo.setCurrentIndex(
+            self.model_combo.findText(model) if model in self.installed_models else -1
+        )
+        self.status_label.setText(
+            "" if model in self.installed_models else
+            tr("O modelo {model} está indisponível. Escolha outro ou abra Gerenciar modelos.")
+            .format(model=model)
+        )
         self.render_current_chat()
         self.refresh_continue_button()
 
@@ -1029,7 +1137,7 @@ class MainWindow(QMainWindow):
     def find_message_match(self, backward: bool):
         query = self.message_search_edit.text()
         if not query:
-            self.status_label.setText("Digite o texto que deseja localizar.")
+            self.status_label.setText(tr("Digite o texto que deseja localizar."))
             return
 
         cursor = self.messages_edit.textCursor()
@@ -1061,11 +1169,11 @@ class MainWindow(QMainWindow):
             else:
                 match = self.messages_edit.document().find(query, cursor)
         if match.isNull():
-            self.status_label.setText("Texto não encontrado nesta conversa.")
+            self.status_label.setText(tr("Texto não encontrado nesta conversa."))
             return
         self.messages_edit.setTextCursor(match)
         self.messages_edit.ensureCursorVisible()
-        self.status_label.setText("Correspondência encontrada.")
+        self.status_label.setText(tr("Correspondência encontrada."))
 
     def refresh_continue_button(self):
         messages = (
@@ -1087,7 +1195,7 @@ class MainWindow(QMainWindow):
         self.thinking_toggle.setChecked(False)
         self.thinking_toggle.setEnabled(bool(thinking))
         self.thinking_toggle.setText(
-            "Ver pensamento do modelo" if thinking else "Pensamento não disponível"
+            "Ver pensamento do modelo" if thinking else tr("Pensamento não disponível")
         )
 
     @staticmethod
@@ -1135,9 +1243,9 @@ class MainWindow(QMainWindow):
         if self.speech is None:
             QMessageBox.warning(
                 self,
-                "Voz indisponível",
-                "Não há um mecanismo de voz instalado. Instale e configure "
-                "o Speech Dispatcher com vozes disponíveis.",
+                tr("Voz indisponível"),
+                tr("Não há um mecanismo de voz instalado. Instale e configure "
+                "o Speech Dispatcher com vozes disponíveis."),
             )
             return
 
@@ -1145,14 +1253,14 @@ class MainWindow(QMainWindow):
         if not locales:
             QMessageBox.warning(
                 self,
-                "Vozes indisponíveis",
-                "O mecanismo de voz não encontrou idiomas instalados.",
+                tr("Vozes indisponíveis"),
+                tr("O mecanismo de voz não encontrou idiomas instalados."),
             )
             return
 
         self.stop_speech()
         dialog = QDialog(self)
-        dialog.setWindowTitle("Configurar voz")
+        dialog.setWindowTitle(tr("Configurar voz"))
         form = QFormLayout(dialog)
 
         language_combo = QComboBox()
@@ -1172,7 +1280,7 @@ class MainWindow(QMainWindow):
         if language_index < 0:
             language_index = language_combo.findData("pt_BR")
         language_combo.setCurrentIndex(max(0, language_index))
-        form.addRow("Idioma", language_combo)
+        form.addRow(tr("Idioma"), language_combo)
 
         voice_combo = QComboBox()
 
@@ -1199,28 +1307,28 @@ class MainWindow(QMainWindow):
 
         populate_voices()
         language_combo.currentIndexChanged.connect(populate_voices)
-        form.addRow("Voz instalada", voice_combo)
+        form.addRow(tr("Voz instalada"), voice_combo)
 
         rate = QDoubleSpinBox()
         rate.setRange(-1, 1)
         rate.setSingleStep(0.1)
         rate.setValue(float(self.voice_settings["rate"]))
-        form.addRow("Velocidade", rate)
+        form.addRow(tr("Velocidade"), rate)
 
         pitch = QDoubleSpinBox()
         pitch.setRange(-1, 1)
         pitch.setSingleStep(0.1)
         pitch.setValue(float(self.voice_settings["pitch"]))
-        form.addRow("Tom", pitch)
+        form.addRow(tr("Tom"), pitch)
 
         volume = QSpinBox()
         volume.setRange(0, 100)
         volume.setSingleStep(5)
         volume.setSuffix("%")
         volume.setValue(round(float(self.voice_settings["volume"]) * 100))
-        form.addRow("Volume", volume)
+        form.addRow(tr("Volume"), volume)
 
-        auto_read = QCheckBox("Ler respostas automaticamente")
+        auto_read = QCheckBox(tr("Ler respostas automaticamente"))
         auto_read.setChecked(self.voice_settings["auto_read"] == "1")
         form.addRow(auto_read)
 
@@ -1234,7 +1342,7 @@ class MainWindow(QMainWindow):
                 "auto_read": auto_read.isChecked(),
             }
 
-        preview_button = QPushButton("Testar voz")
+        preview_button = QPushButton(tr("Testar voz"))
         preview_button.setObjectName("previewVoiceButton")
 
         def preview_voice():
@@ -1283,15 +1391,15 @@ class MainWindow(QMainWindow):
         if self.chat_id is None:
             QMessageBox.information(
                 self,
-                "Voz da persona",
-                "Selecione uma conversa antes de escolher uma voz.",
+                tr("Voz da persona"),
+                tr("Selecione uma conversa antes de escolher uma voz."),
             )
             return
         if self.speech is None:
             QMessageBox.warning(
                 self,
-                "Voz indisponível",
-                "Não há um mecanismo de voz instalado.",
+                tr("Voz indisponível"),
+                tr("Não há um mecanismo de voz instalado."),
             )
             return
 
@@ -1302,16 +1410,16 @@ class MainWindow(QMainWindow):
         if not locales:
             QMessageBox.warning(
                 self,
-                "Vozes indisponíveis",
-                "O mecanismo de voz não encontrou idiomas instalados.",
+                tr("Vozes indisponíveis"),
+                tr("O mecanismo de voz não encontrou idiomas instalados."),
             )
             return
 
         self.stop_speech()
         dialog = QDialog(self)
-        dialog.setWindowTitle("Voz da persona")
+        dialog.setWindowTitle(tr("Voz da persona"))
         form = QFormLayout(dialog)
-        use_default = QCheckBox("Usar a voz padrão")
+        use_default = QCheckBox(tr("Usar a voz padrão"))
         use_default.setChecked(not bool(chat["voice_id"]))
         form.addRow(use_default)
 
@@ -1333,7 +1441,7 @@ class MainWindow(QMainWindow):
         if language_index < 0:
             language_index = language_combo.findData("pt_BR")
         language_combo.setCurrentIndex(max(0, language_index))
-        form.addRow("Idioma", language_combo)
+        form.addRow(tr("Idioma"), language_combo)
 
         voice_combo = QComboBox()
         selected_voice_id = chat["voice_id"]
@@ -1364,7 +1472,7 @@ class MainWindow(QMainWindow):
         use_default.toggled.connect(voice_combo.setDisabled)
         language_combo.setDisabled(use_default.isChecked())
         voice_combo.setDisabled(use_default.isChecked())
-        form.addRow("Voz", voice_combo)
+        form.addRow(tr("Voz"), voice_combo)
 
         def preview_persona_voice():
             if use_default.isChecked():
@@ -1381,7 +1489,7 @@ class MainWindow(QMainWindow):
                 )
             self.speech.say("Olá! Esta é a voz desta persona.")
 
-        preview_button = QPushButton("Testar voz")
+        preview_button = QPushButton(tr("Testar voz"))
         preview_button.clicked.connect(preview_persona_voice)
         form.addRow(preview_button)
 
@@ -1402,8 +1510,8 @@ class MainWindow(QMainWindow):
                 if not separator or not voice_name:
                     QMessageBox.warning(
                         self,
-                        "Voz inválida",
-                        "Escolha uma voz instalada ou use a voz padrão.",
+                        tr("Voz inválida"),
+                        tr("Escolha uma voz instalada ou use a voz padrão."),
                     )
                     self.apply_chat_voice_settings()
                     return
@@ -1421,12 +1529,12 @@ class MainWindow(QMainWindow):
             voice_name = self.persona_voice_id.partition("::")[2]
             self.persona_voice_button.setText(f"Voz da persona: {voice_name}")
         else:
-            self.persona_voice_button.setText("Voz da persona: padrão")
+            self.persona_voice_button.setText(tr("Voz da persona: padrão"))
 
     def save_persona(self):
         if self.chat_id is None:
             return
-        title = self.title_edit.text().strip() or "Novo chat"
+        title = self.title_edit.text().strip() or tr("Novo chat")
         self.block_repetitive_thinking = (
             self.block_repetitive_thinking_checkbox.isChecked()
         )
@@ -1449,9 +1557,9 @@ class MainWindow(QMainWindow):
     def choose_icon(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Escolher ícone da IA",
+            tr("Escolher ícone da IA"),
             "",
-            "Imagens (*.png *.jpg *.jpeg *.bmp *.webp)",
+            tr("Imagens (*.png *.jpg *.jpeg *.bmp *.webp)"),
         )
         if path:
             self.set_icon_path(path)
@@ -1461,7 +1569,7 @@ class MainWindow(QMainWindow):
         pixmap = QPixmap(path) if path else QPixmap()
         if pixmap.isNull():
             self.icon_preview.clear()
-            self.icon_preview.setText("Sem ícone")
+            self.icon_preview.setText(tr("Sem ícone"))
             return
         self.icon_preview.setPixmap(
             pixmap.scaled(
@@ -1508,7 +1616,7 @@ class MainWindow(QMainWindow):
                 raise OSError("O formato da imagem não pôde ser salvo.")
         except OSError as exc:
             self.discard_pending_file(str(destination))
-            self.status_label.setText("Falha ao anexar a imagem da área de transferência.")
+            self.status_label.setText(tr("Falha ao anexar a imagem da área de transferência."))
             self.status_label.setToolTip(str(exc))
             return
         self.pending_images.append(str(destination))
@@ -1516,7 +1624,7 @@ class MainWindow(QMainWindow):
 
     def update_attachment_label(self):
         count = len(self.pending_images)
-        text = {0: "Nenhuma imagem anexada", 1: "1 imagem anexada"}.get(count, f"{count} imagens anexadas")
+        text = {0: tr("Nenhuma imagem anexada"), 1: "1 imagem anexada"}.get(count, f"{count} imagens anexadas")
         self.attachment_label.setText(text)
         self.attachment_preview.set_paths(self.pending_images)
         self.fit_composer_height()
@@ -1533,7 +1641,7 @@ class MainWindow(QMainWindow):
         try:
             Path(path).unlink(missing_ok=True)
         except OSError as exc:
-            self.status_label.setText("Não foi possível excluir uma cópia temporária.")
+            self.status_label.setText(tr("Não foi possível excluir uma cópia temporária."))
             self.status_label.setToolTip(str(exc))
         else:
             self.owned_pending_images.remove(path)
@@ -1552,7 +1660,7 @@ class MainWindow(QMainWindow):
 
     def export_current_chat(self):
         if self.chat_id is None:
-            QMessageBox.information(self, "Exportar conversa", "Selecione uma conversa.")
+            QMessageBox.information(self, tr("Exportar conversa"), tr("Selecione uma conversa."))
             return
         chat = self.database.get_chat(self.chat_id)
         if chat is None:
@@ -1563,9 +1671,9 @@ class MainWindow(QMainWindow):
         )
         path, selected_filter = QFileDialog.getSaveFileName(
             self,
-            "Exportar conversa",
+            tr("Exportar conversa"),
             f"{safe_title}.md",
-            "Markdown (*.md);;Texto simples (*.txt)",
+            tr("Markdown (*.md);;Texto simples (*.txt)"),
         )
         if not path:
             return
@@ -1581,16 +1689,16 @@ class MainWindow(QMainWindow):
         try:
             Path(path).write_text(content, encoding="utf-8")
         except OSError as exc:
-            QMessageBox.warning(self, "Falha ao exportar", str(exc))
+            QMessageBox.warning(self, tr("Falha ao exportar"), str(exc))
             return
         self.status_label.setText(f"Conversa exportada: {path}")
 
     def export_full_backup(self):
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "Exportar backup completo",
+            tr("Exportar backup completo"),
             "openpersona-backup.json",
-            "Backup OPENpersona (*.json)",
+            tr("Backup OPENpersona (*.json)"),
         )
         if not path:
             return
@@ -1607,7 +1715,7 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(
                 self,
-                "Falha ao exportar backup",
+                tr("Falha ao exportar backup"),
                 f"Não foi possível criar o backup: {exc}",
             )
             return
@@ -1616,9 +1724,9 @@ class MainWindow(QMainWindow):
     def import_full_backup(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Importar backup completo",
+            tr("Importar backup completo"),
             "",
-            "Backup OPENpersona (*.json)",
+            tr("Backup OPENpersona (*.json)"),
         )
         if not path:
             return
@@ -1638,7 +1746,7 @@ class MainWindow(QMainWindow):
         ) as exc:
             QMessageBox.warning(
                 self,
-                "Falha ao importar backup",
+                tr("Falha ao importar backup"),
                 f"Não foi possível importar o backup: {exc}",
             )
             return
@@ -1653,7 +1761,7 @@ class MainWindow(QMainWindow):
         self.apply_chat_voice_settings()
         QMessageBox.information(
             self,
-            "Backup importado",
+            tr("Backup importado"),
             f"{imported_count} conversa(s) importada(s)."
             + (" As personas e as preferências do backup foram restauradas." if "preferences" in backup else ""),
         )
@@ -1667,21 +1775,21 @@ class MainWindow(QMainWindow):
             None,
         )
         if answer is None:
-            QMessageBox.information(self, "Copiar resposta", "Ainda não há resposta para copiar.")
+            QMessageBox.information(self, tr("Copiar resposta"), tr("Ainda não há resposta para copiar."))
             return
         QApplication.clipboard().setText(answer)
-        self.status_label.setText("Última resposta copiada.")
+        self.status_label.setText(tr("Última resposta copiada."))
 
     def speak_last_response(self):
         if self.chat_id is None:
-            QMessageBox.information(self, "Ouvir resposta", "Selecione uma conversa.")
+            QMessageBox.information(self, tr("Ouvir resposta"), tr("Selecione uma conversa."))
             return
         if self.speech is None:
             QMessageBox.warning(
                 self,
-                "Voz indisponível",
-                "Não há um mecanismo de voz instalado. Instale e configure "
-                "o Speech Dispatcher com uma voz em português.",
+                tr("Voz indisponível"),
+                tr("Não há um mecanismo de voz instalado. Instale e configure "
+                "o Speech Dispatcher com uma voz em português."),
             )
             return
 
@@ -1697,8 +1805,8 @@ class MainWindow(QMainWindow):
         if answer is None:
             QMessageBox.information(
                 self,
-                "Ouvir resposta",
-                "Ainda não há uma resposta para ouvir.",
+                tr("Ouvir resposta"),
+                tr("Ainda não há uma resposta para ouvir."),
             )
             return
 
@@ -1718,12 +1826,11 @@ class MainWindow(QMainWindow):
                 QTextToSpeech.State.Synthesizing,
             }
         )
-        if self.simple_mode:
-            self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
+        self.stop_speech_button.setVisible(self.stop_speech_button.isEnabled())
         if state == QTextToSpeech.State.Error and self.speech is not None:
             QMessageBox.warning(
                 self,
-                "Falha na leitura",
+                tr("Falha na leitura"),
                 f"Não foi possível reproduzir a resposta: "
                 f"{self.speech.errorReason()}",
             )
@@ -1747,8 +1854,8 @@ class MainWindow(QMainWindow):
         if not preceding or preceding[-1]["role"] != "user":
             QMessageBox.information(
                 self,
-                "Regenerar resposta",
-                "Não há uma mensagem recente do usuário para responder novamente.",
+                tr("Regenerar resposta"),
+                tr("Não há uma mensagem recente do usuário para responder novamente."),
             )
             return
         self.request_response(regenerating_message_id=replacing_id)
@@ -1757,12 +1864,12 @@ class MainWindow(QMainWindow):
         if self.chat_id is None:
             return
         if self.chat_id == self.generating_chat_id:
-            self.status_label.setText("Pare a geração antes de excluir esta conversa.")
+            self.status_label.setText(tr("Pare a geração antes de excluir esta conversa."))
             return
         answer = QMessageBox.question(
             self,
-            "Excluir chat",
-            "Deseja excluir este chat e suas mensagens?",
+            tr("Excluir chat"),
+            tr("Deseja excluir este chat e suas mensagens?"),
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -1787,9 +1894,9 @@ class MainWindow(QMainWindow):
         can_regenerate: bool = False,
     ):
         start = self.messages_edit.document().characterCount() - 1
-        label = "Você" if role == "user" else "IA"
+        label = tr("Você") if role == "user" else tr("IA")
         if role == "assistant" and interrupted:
-            label = "IA (geração interrompida)"
+            label = tr("IA (geração interrompida)")
         self.messages_edit.append(f"<b>{label}:</b>")
         if role == "assistant" and content:
             markdown = QTextDocument()
@@ -1809,21 +1916,26 @@ class MainWindow(QMainWindow):
         if role == "assistant" and message_id is not None:
             actions = []
             if content:
-                actions.extend((("copy", "Copiar"), ("speak", "Ouvir")))
+                actions.extend((("copy", tr("Copiar")), ("speak", tr("Ouvir"))))
                 if self.code_from_markdown(markdown):
-                    actions.append(("code", "Copiar código"))
+                    actions.append(("code", tr("Copiar código")))
             if can_regenerate:
                 if interrupted:
-                    actions.append(("continue", "Continuar"))
-                actions.append(("regenerate", "Regenerar resposta"))
+                    actions.append(("continue", tr("Continuar")))
+                actions.append(("regenerate", tr("Regenerar resposta")))
             if actions:
-                self.messages_edit.append(" &nbsp; ".join(
-                    f'<a href="chat-action://{self.message_action_token}/{action}/{message_id}">{label}</a>'
-                    for action, label in actions
-                ))
+                self.append_message_actions(actions, message_id)
+            if content.strip() and not interrupted:
+                self.append_message_actions([("follow-up", tr("Pedir à IA ▾"))], message_id)
         self.messages_edit.append("")
         if role == "assistant":
             self.messages_edit.color_links(start)
+
+    def append_message_actions(self, actions: list[tuple[str, str]], message_id: int):
+        self.messages_edit.append(" &nbsp; ".join(
+            f'<a href="chat-action://{self.message_action_token}/{action}/{message_id}">{label}</a>'
+            for action, label in actions
+        ))
 
     @staticmethod
     def code_from_markdown(document: QTextDocument) -> str:
@@ -1847,27 +1959,91 @@ class MainWindow(QMainWindow):
         message = next((row for row in messages if str(row["id"]) == message_id), None)
         if message is None or message["role"] != "assistant":
             return
+        if action == "follow-up":
+            if message["interrupted"] or not message["content"].strip():
+                return
+            menu = QMenu(self.messages_edit)
+            actions = {}
+            if message["id"] == messages[-1]["id"]:
+                for key, (label, _) in FOLLOW_UPS.items():
+                    actions[menu.addAction(tr(label))] = key
+                menu.addSeparator()
+            actions[menu.addAction(tr("Criar ramificação"))] = "branch"
+            chosen = menu.exec(QCursor.pos())
+            menu.deleteLater()
+            if chosen in actions:
+                self.handle_message_action(
+                    QUrl(f"chat-action://{self.message_action_token}/{actions[chosen]}/{message_id}")
+                )
+            return
+        if action == "branch":
+            if message["content"].strip() and not message["interrupted"]:
+                self.branch_from_response(message["id"])
+            return
+        if action in FOLLOW_UPS:
+            if (
+                self.worker_thread is None
+                and message["id"] == messages[-1]["id"]
+                and message["content"].strip()
+                and not message["interrupted"]
+            ):
+                _, prompt = FOLLOW_UPS[action]
+                self.input_edit.moveCursor(QTextCursor.MoveOperation.End)
+                draft = self.input_edit.toPlainText()
+                if prompt not in draft.splitlines():
+                    self.input_edit.insertPlainText(("\n\n" if draft.strip() else "") + prompt)
+                self.input_edit.setFocus()
+            return
         if action == "regenerate" and message["id"] == messages[-1]["id"]:
             self.regenerate_response()
         elif action == "continue" and message["id"] == messages[-1]["id"]:
             self.continue_response()
         elif action == "speak":
             if self.speech is None:
-                self.status_label.setText("Nenhum mecanismo de voz está disponível. Confira Configurar voz.")
+                self.status_label.setText(tr("Nenhum mecanismo de voz está disponível. Confira Configurar voz."))
             else:
                 self.speak_text(message["content"])
         elif action == "copy":
             QApplication.clipboard().setText(message["content"])
-            self.status_label.setText("Resposta copiada.")
+            self.status_label.setText(tr("Resposta copiada."))
         elif action == "code":
             document = QTextDocument()
             document.setMarkdown(message["content"], MARKDOWN_FEATURES)
             QApplication.clipboard().setText(self.code_from_markdown(document))
-            self.status_label.setText("Código copiado.")
+            self.status_label.setText(tr("Código copiado."))
+
+    def branch_from_response(self, message_id: int):
+        if self.chat_id is None:
+            return
+        if self.worker_thread is not None:
+            self.status_label.setText(tr("Aguarde ou pare a geração antes de criar uma ramificação."))
+            return
+        if self.input_edit.toPlainText().strip() or self.pending_images:
+            self.status_label.setText(tr("Envie ou limpe o rascunho e os anexos antes de criar uma ramificação."))
+            return
+
+        source = self.database.get_chat(self.chat_id)
+        if source is None:
+            return
+        title = tr("Ramificação de: {title}").format(title=source["title"])
+        try:
+            branch_id = self.database.branch_chat(source["id"], message_id, title)
+        except sqlite3.Error:
+            self.status_label.setText(tr("Não foi possível criar a ramificação."))
+            return
+        if branch_id is None:
+            return
+        self.chat_search.clear()
+        self.chat_id = branch_id
+        self.load_chats()
+        self.open_chat(self.chat_list.currentItem())
+        if source["model"] in self.installed_models:
+            self.status_label.setText(tr("Ramificação criada."))
+        self.input_edit.setFocus()
 
     def send_message(self):
         if self.chat_id is None:
-            QMessageBox.information(self, "Chat", "Crie um chat antes de enviar uma mensagem.")
+            QMessageBox.information(self, tr("Chat"), tr("Crie um chat antes de enviar uma mensagem."))
             return
         if self.worker_thread is not None:
             return
@@ -1894,7 +2070,7 @@ class MainWindow(QMainWindow):
             or messages[-1]["role"] != "assistant"
             or not messages[-1]["interrupted"]
         ):
-            self.status_label.setText("Não há resposta interrompida para continuar.")
+            self.status_label.setText(tr("Não há resposta interrompida para continuar."))
             self.refresh_continue_button()
             return
         self.request_response(continuing_message_id=messages[-1]["id"])
@@ -1951,7 +2127,7 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(
                 self,
-                "Falha ao carregar imagem",
+                tr("Falha ao carregar imagem"),
                 f"Não foi possível preparar uma imagem do histórico: {exc}",
             )
             return
@@ -1976,7 +2152,7 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.finish_response)
         self.worker.cancelled.connect(self.finish_cancelled)
         self.worker.failed.connect(self.fail_response)
-        label = "IA"
+        label = tr("IA")
         if continuing_message_id is not None:
             label = "IA (continuação)"
         elif regenerating_message_id is not None:
@@ -1985,8 +2161,8 @@ class MainWindow(QMainWindow):
         self.thinking_edit.clear()
         self.thinking_toggle.setChecked(False)
         self.thinking_toggle.setEnabled(True)
-        self.thinking_toggle.setText("Aguardando pensamento do modelo...")
-        self.status_label.setText("Aguardando resposta do modelo...")
+        self.thinking_toggle.setText(tr("Aguardando pensamento do modelo..."))
+        self.status_label.setText(tr("Aguardando resposta do modelo..."))
         self.status_label.setToolTip("")
         self.send_button.setEnabled(False)
         self.abort_button.setEnabled(True)
@@ -1999,7 +2175,7 @@ class MainWindow(QMainWindow):
         if self.worker is None:
             return
         self.abort_button.setEnabled(False)
-        self.status_label.setText("Interrompendo a geração...")
+        self.status_label.setText(tr("Interrompendo a geração..."))
         self.worker.cancel()
 
     def receive_chunk(self, chunk: str):
@@ -2016,7 +2192,7 @@ class MainWindow(QMainWindow):
             return
         if not self.thinking_toggle.isChecked():
             self.thinking_toggle.setChecked(True)
-        self.thinking_toggle.setText("Pensamento do modelo (em tempo real)")
+        self.thinking_toggle.setText(tr("Pensamento do modelo (em tempo real)"))
         cursor = self.thinking_edit.textCursor()
         cursor.movePosition(cursor.MoveOperation.End)
         cursor.insertText(chunk)
@@ -2028,7 +2204,7 @@ class MainWindow(QMainWindow):
             return
         self.thinking_edit.clear()
         self.thinking_toggle.setChecked(False)
-        self.thinking_toggle.setText("Nova tentativa")
+        self.thinking_toggle.setText(tr("Nova tentativa"))
         status = {
             "repetition": "O pensamento entrou em repetição.",
             "thinking_limit": "O pensamento atingiu o limite.",
@@ -2118,7 +2294,7 @@ class MainWindow(QMainWindow):
         ):
             self.speak_text(complete_answer)
         if not has_answer:
-            self.status_label.setText("O modelo terminou sem retornar texto.")
+            self.status_label.setText(tr("O modelo terminou sem retornar texto."))
             if thinking:
                 details = (
                     "O modelo mostrou o pensamento, mas não produziu a resposta final. "
@@ -2126,7 +2302,7 @@ class MainWindow(QMainWindow):
                 )
             else:
                 details = "O modelo nao retornou texto."
-            QMessageBox.warning(self, "Resposta vazia", details)
+            QMessageBox.warning(self, tr("Resposta vazia"), details)
         self.cleanup_worker()
 
     def save_interrupted_response(self, answer: str, thinking: str) -> bool:
@@ -2150,7 +2326,7 @@ class MainWindow(QMainWindow):
             "thinking_limit": "A geração parou porque o pensamento atingiu o limite.",
             "no_answer": "O modelo terminou sem responder. Você pode regenerar ou escolher outro modelo.",
         }
-        self.status_label.setText(status.get(reason, "Geração interrompida."))
+        self.status_label.setText(status.get(reason, tr("Geração interrompida.")))
         self.cleanup_worker()
 
     def fail_response(self, message: str, answer: str, thinking: str):
@@ -2158,12 +2334,12 @@ class MainWindow(QMainWindow):
         self.cleanup_worker()
         if saved_partial:
             self.status_label.setText(
-                "A geração falhou. O trecho recebido foi salvo e pode ser retomado."
+                tr("A geração falhou. O trecho recebido foi salvo e pode ser retomado.")
             )
             self.status_label.setToolTip(message)
         else:
-            self.status_label.setText("Falha ao gerar resposta.")
-            QMessageBox.warning(self, "Erro", message)
+            self.status_label.setText(tr("Falha ao gerar resposta."))
+            QMessageBox.warning(self, tr("Erro"), message)
 
     def cleanup_worker(self):
         if self.worker_thread is not None:
@@ -2197,6 +2373,7 @@ def main():
     args, qt_args = parser.parse_known_args()
 
     app = QApplication([sys.argv[0], *qt_args])
+    configure_language(app, saved_language())
     window = MainWindow(initial_chat_id=args.chat_id)
     window.show()
     sys.exit(app.exec())

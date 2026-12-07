@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QLocale, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -13,15 +13,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from chat_local.i18n import tr
 from chat_local.ollama import OllamaClient, OllamaError
 
 
 def format_model_size(size: int | None) -> str:
     if type(size) is not int or size < 0:
-        return "Indisponível"
+        return tr("Indisponível")
     for unit, factor in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
         if size >= factor:
-            return f"{size / factor:.1f}".replace(".", ",") + f" {unit}"
+            return QLocale().toString(size / factor, "f", 1) + f" {unit}"
     return f"{size} B"
 
 
@@ -44,7 +45,7 @@ class ModelTask(QThread):
                 self.downloaded = True
             self.models = self.client.list_model_details()
         except OllamaError as exc:
-            self.error = str(exc)
+            self.error = tr(str(exc))
 
 
 class ModelManagerDialog(QDialog):
@@ -53,12 +54,12 @@ class ModelManagerDialog(QDialog):
         self.client = client
         self.models = None
         self.task = None
-        self.setWindowTitle("Gerenciador de modelos")
+        self.setWindowTitle(tr("Gerenciador de modelos"))
         self.resize(540, 360)
 
         layout = QVBoxLayout(self)
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Modelo instalado", "Tamanho"])
+        self.table.setHorizontalHeaderLabels([tr("Modelo instalado"), tr("Tamanho")])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -66,12 +67,12 @@ class ModelManagerDialog(QDialog):
 
         download_row = QHBoxLayout()
         self.model_name = QLineEdit()
-        self.model_name.setAccessibleName("Nome do modelo no Ollama")
-        self.model_name.setPlaceholderText("Ex.: qwen3.5:2b")
+        self.model_name.setAccessibleName(tr("Nome do modelo no Ollama"))
+        self.model_name.setPlaceholderText(tr("Ex.: qwen3.5:2b"))
         self.model_name.textChanged.connect(self.update_buttons)
         self.model_name.returnPressed.connect(self.download)
         download_row.addWidget(self.model_name, 1)
-        self.download_button = QPushButton("Baixar")
+        self.download_button = QPushButton(tr("Baixar"))
         self.download_button.clicked.connect(self.download)
         download_row.addWidget(self.download_button)
         layout.addLayout(download_row)
@@ -87,7 +88,7 @@ class ModelManagerDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         self.close_button = buttons.button(QDialogButtonBox.StandardButton.Close)
-        self.refresh_button = buttons.addButton("Atualizar lista", QDialogButtonBox.ButtonRole.ActionRole)
+        self.refresh_button = buttons.addButton(tr("Atualizar lista"), QDialogButtonBox.ButtonRole.ActionRole)
         self.refresh_button.clicked.connect(lambda: self.start_task())
         layout.addWidget(buttons)
         self.start_task()
@@ -111,7 +112,7 @@ class ModelManagerDialog(QDialog):
         self.update_buttons()
         self.progress.setVisible(model is not None)
         self.progress.setRange(0, 0)
-        self.status.setText(f"Baixando {model}…" if model else "Carregando modelos…")
+        self.status.setText(tr("Baixando {model}…").format(model=model) if model else tr("Carregando modelos…"))
         self.task.start()
 
     def show_progress(self, event: dict):
@@ -123,11 +124,11 @@ class ModelManagerDialog(QDialog):
             self.progress.setRange(0, 0)
         status = str(event.get("status", ""))
         if status.startswith("pulling"):
-            status = "Baixando arquivos do modelo…"
+            status = tr("Baixando arquivos do modelo…")
         elif status == "success":
-            status = "Atualizando lista de modelos…"
+            status = tr("Atualizando lista de modelos…")
         else:
-            status = "Preparando ou verificando o modelo…"
+            status = tr("Preparando ou verificando o modelo…")
         self.status.setText(status)
 
     def finish_task(self):
@@ -143,13 +144,13 @@ class ModelManagerDialog(QDialog):
                 self.table.setItem(row, 1, QTableWidgetItem(format_model_size(size)))
         if task.downloaded:
             self.model_name.clear()
-            message = f"{task.model} baixado."
+            message = tr("{model} baixado.").format(model=task.model)
             if task.error:
-                message += f" Falha ao atualizar a lista. {task.error}"
+                message += f' {tr("Falha ao atualizar a lista.")} {task.error}'
         elif task.error:
             message = task.error
         elif not self.models:
-            message = "Nenhum modelo instalado."
+            message = tr("Nenhum modelo instalado.")
         else:
             message = ""
         self.status.setText(message)

@@ -691,11 +691,14 @@ def test_persona_library_creates_an_independent_chat(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
     monkeypatch.setattr(app_module.PersonaLibrary, "exec", save_and_use)
     monkeypatch.setattr(app_module.QInputDialog, "getText", lambda *args, **kwargs: ("Mentora", True))
+    monkeypatch.setattr(
+        app_module.QInputDialog, "getItem", lambda *args, **kwargs: ("modelo-da-persona", True),
+    )
     window = app_module.MainWindow()
     try:
         window.create_chat("Original", fast_mode=True)
         original_id = window.chat_id
-        window.model_combo.setCurrentText("modelo-da-persona")
+        window.model_combo.setCurrentText("outro-modelo")
         window.system_edit.setPlainText("Explique com exemplos.")
         window.temperature_edit.setValue(0.4)
         window.open_persona_library()
@@ -719,6 +722,31 @@ def test_persona_library_creates_an_independent_chat(tmp_path, monkeypatch):
         assert reopened.list_persona_templates()[0]["name"] == "Mentora"
     finally:
         reopened.close()
+
+
+def test_missing_preferred_model_opens_manager_and_retries(monkeypatch):
+    from PySide6.QtWidgets import QWidget
+
+    app = QApplication.instance() or QApplication([])
+    template = {"name": "Mentora", "settings": {"model": "modelo:2b"}}
+    calls = []
+
+    def choose_manager(notice):
+        button = next(button for button in notice.buttons() if button.text() == "Gerenciar modelos")
+        notice.show()
+        button.click()
+
+    def open_model_manager(*, preferred_model):
+        calls.append(("gerenciar", preferred_model))
+        return [preferred_model]
+
+    window = QWidget()
+    window.installed_models = []
+    window.open_model_manager = open_model_manager
+    window.create_chat = lambda title, **settings: calls.append((title, settings))
+    monkeypatch.setattr(app_module.QMessageBox, "exec", choose_manager)
+    app_module.MainWindow.create_chat_from_persona(window, template)
+    assert calls == [("gerenciar", "modelo:2b"), ("Mentora", {"model": "modelo:2b"})]
 
 
 def test_abort_generation_saves_partial_thinking(tmp_path, monkeypatch):
@@ -845,6 +873,46 @@ def test_fast_conversation_persona_disables_extended_thinking(tmp_path, monkeypa
         app.processEvents()
 
 
+def test_welcome_guides_model_setup_and_opens_first_chat(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+
+    class FakeOllama:
+        models = []
+
+        def list_models(self):
+            if self.models is None:
+                raise app_module.OllamaError("Ollama indisponível.")
+            return self.models.copy()
+
+    monkeypatch.setattr(app_module, "Database", lambda _: Database(tmp_path / "welcome.sqlite"))
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    window = app_module.MainWindow()
+    try:
+        assert window.welcome_title.text() == "Baixe seu primeiro modelo"
+        assert window.chat_panel.isHidden()
+        window.ollama.models = None
+        window.load_models()
+        assert window.welcome_title.text() == "Conecte o Ollama"
+        window.ollama.models = ["qwen3.5:2b"]
+        window.load_models()
+        assert window.welcome_action.text() == "Criar conversa"
+        window.welcome_action.click()
+        assert window.welcome_panel.isHidden()
+        assert not window.chat_panel.isHidden()
+        assert window.database.get_chat(window.chat_id)["model"] == "qwen3.5:2b"
+        monkeypatch.setattr(
+            app_module.QMessageBox, "question",
+            lambda *args: app_module.QMessageBox.StandardButton.Yes,
+        )
+        window.delete_chat()
+        assert window.chat_panel.isHidden()
+        assert not window.welcome_panel.isHidden()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
 def test_simple_mode_keeps_chat_controls_and_hides_advanced_tools(
     tmp_path,
     monkeypatch,
@@ -864,6 +932,9 @@ def test_simple_mode_keeps_chat_controls_and_hides_advanced_tools(
     window = app_module.MainWindow()
     try:
         assert not window.simple_mode
+        assert window.persona_panel.isHidden()
+        window.welcome_action.click()
+        window.persona_toggle.click()
         assert not window.persona_panel.isHidden()
         window.chat_search.setText("stale filter")
         window.simple_mode_button.click()
@@ -892,7 +963,7 @@ def test_simple_mode_keeps_chat_controls_and_hides_advanced_tools(
         assert not window.persona_panel.isHidden()
         assert not window.message_search_panel.isHidden()
         assert not window.thinking_panel.isHidden()
-        assert not window.stop_speech_button.isHidden()
+        assert window.stop_speech_button.isHidden()
     finally:
         window.close()
         window.deleteLater()
@@ -975,6 +1046,57 @@ def test_appearance_previews_and_cancels_or_saves_settings(tmp_path, monkeypatch
         monkeypatch.setattr(app_module.AppearanceDialog, "exec", reset)
         window.open_appearance_settings()
         assert window.database.get_appearance_settings() == initial
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_branch_from_old_response_preserves_source_and_attachments(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+
+    class FakeOllama:
+        def list_models(self):
+            return ["modelo-disponível"]
+
+    monkeypatch.setattr(app_module, "Database", lambda _: Database(tmp_path / "branches.sqlite3"))
+    monkeypatch.setattr(app_module, "OllamaClient", FakeOllama)
+    window = app_module.MainWindow()
+    try:
+        attachment = tmp_path / "mapa.png"
+        assert QImage(8, 8, QImage.Format.Format_RGB32).save(str(attachment))
+        db = window.database
+        source = db.create_chat("Exploração", "modelo-ausente", "Explique com exemplos.", temperature=0.4)
+        first_id = db.add_message(source, "user", "Analise este mapa.", [str(attachment)])
+        response_id = db.add_message(source, "assistant", "Vejo duas rotas.", thinking="Raciocínio")
+        db.add_message(source, "user", "Vamos pela primeira.")
+        window.load_chats()
+        url = QUrl(f"chat-action://{window.message_action_token}/branch/{response_id}")
+
+        window.input_edit.setPlainText("Rascunho")
+        window.handle_message_action(url)
+        assert window.chat_id == source and window.input_edit.toPlainText() == "Rascunho"
+        assert len(db.list_chats()) == 1
+        window.input_edit.clear()
+        window.handle_message_action(url)
+
+        branch_id = window.chat_id
+        assert branch_id != source and window.worker_thread is None
+        assert window.model_combo.currentIndex() == -1
+        assert "modelo-ausente" in window.status_label.text()
+        copied = db.get_chat(branch_id)
+        assert copied["title"] == "Ramificação de: Exploração"
+        assert copied["model"] == "modelo-ausente"
+        assert copied["system_prompt"] == "Explique com exemplos."
+        assert copied["temperature"] == 0.4
+        messages = db.list_messages(branch_id)
+        assert [message["content"] for message in messages] == ["Analise este mapa.", "Vejo duas rotas."]
+        assert messages[0]["id"] != first_id
+        assert json.loads(messages[0]["image_paths"]) == [str(attachment)]
+        assert messages[1]["thinking"] == "Raciocínio"
+        assert len(db.list_messages(source)) == 3
+        db.delete_chat(source)
+        assert len(db.list_messages(branch_id)) == 2 and attachment.exists()
     finally:
         window.close()
         window.deleteLater()
