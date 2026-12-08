@@ -3,7 +3,7 @@ from random import sample
 from threading import Thread
 
 from Chessnut import Game
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
@@ -14,9 +14,12 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QListWidget,
+    QPlainTextEdit,
     QPushButton,
+    QTabWidget,
     QToolButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from chat_local.game_style import difficulty_selector, style_game
@@ -119,6 +122,7 @@ class ChessMatch:
 
 class ModelMoveSignals(QObject):
     completed = Signal(str, str)
+    review_completed = Signal(str)
 
 
 def request_model_move(
@@ -135,19 +139,50 @@ def request_model_move(
         signals.completed.emit(move, "")
 
 
+def request_persona_review(
+    base_url: str, signals: ModelMoveSignals, model: str, messages: list[dict],
+    temperature: float, context_tokens: int,
+):
+    try:
+        events = OllamaClient(base_url).stream_chat_events(
+            model, messages, temperature, think=False, timeout=60,
+            context_tokens=context_tokens, reply_tokens=320,
+        )
+        opinion = "".join(text for kind, text in events if kind == "content").strip()
+    except (OllamaError, OSError, ValueError, TypeError, AttributeError):
+        opinion = ""
+    signals.review_completed.emit(opinion)
+
+
+def describe_moves(game: Game) -> str:
+    lines = []
+    for move, fen in zip(game.move_history, game.fen_history):
+        position = Game(fen, validate=False)
+        white = position.state.player == "w"
+        color = tr("Brancas" if white else "Pretas")
+        number = f"{position.state.turn}{'.' if white else '...'}"
+        piece = tr(PIECE_NAMES[position.board.get_piece(Game.xy2i(move[:2])).lower()])
+        lines.append(f"{number} {color} · {piece} {move}")
+    return "\n".join(lines)
+
+
 class ChessDialog(QDialog):
-    def __init__(self, parent, client: OllamaClient, models: list[str], selected_model: str):
+    def __init__(self, parent, client: OllamaClient, models: list[str], selected_model: str, *, personas=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Xadrez contra o modelo"))
         self.client = client
         self.signals = ModelMoveSignals()
         self.signals.completed.connect(self.model_move_ready)
+        self.signals.review_completed.connect(self.persona_review_ready)
         self.match = ChessMatch()
         self.player = "w"
         self.difficulty = "normal"
         self.selected = ""
         self.waiting = False
         self.turn_error = ""
+        self.personas = personas
+        self.guest = None
+        self.reviewing = False
 
         layout = QHBoxLayout(self)
         board = QGridLayout()
@@ -194,6 +229,13 @@ class ChessDialog(QDialog):
             "Fácil oferece até três lances sorteados à IA. Difícil considera a resposta do adversário."
         )
         options.addRow(tr("Dificuldade"), self.difficulty_combo)
+        if self.personas is not None:
+            self.guest_combo = QComboBox()
+            self.guest_combo.setAccessibleName(tr("Convidar persona"))
+            self.guest_combo.setToolTip(tr("Escolha um chat ou uma persona da biblioteca antes do primeiro lance. Ela comenta a partida ao final."))
+            self.guest_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            self.guest_combo.setMinimumContentsLength(15)
+            options.addRow(tr("Convidar persona"), self.guest_combo)
         side.addLayout(options)
         self.new_game = QPushButton(tr("Nova partida"))
         self.new_game.setObjectName("primary")
@@ -206,14 +248,45 @@ class ChessDialog(QDialog):
         self.retry = QPushButton(tr("Tentar lance novamente"))
         self.retry.clicked.connect(self.ask_model)
         side.addWidget(self.retry)
-        side.addWidget(QLabel(tr("Lances da partida")))
         self.history = QListWidget()
-        side.addWidget(self.history, 1)
+        if self.personas is None:
+            side.addWidget(QLabel(tr("Lances da partida")))
+            side.addWidget(self.history, 1)
+        else:
+            self.details = QTabWidget()
+            self.details.addTab(self.history, tr("Lances da partida"))
+            self.review_panel = QWidget()
+            review_layout = QVBoxLayout(self.review_panel)
+            self.review_status = QLabel()
+            self.review_status.setTextFormat(Qt.TextFormat.PlainText)
+            self.review_status.setWordWrap(True)
+            review_layout.addWidget(self.review_status)
+            self.review_text = QPlainTextEdit()
+            self.review_text.setReadOnly(True)
+            review_layout.addWidget(self.review_text)
+            self.retry_review = QPushButton(tr("Tentar análise novamente"))
+            self.retry_review.clicked.connect(self.start_persona_review)
+            review_layout.addWidget(self.retry_review)
+            self.details.addTab(self.review_panel, tr("Opinião da persona"))
+            self.details.setTabVisible(1, False)
+            side.addWidget(self.details, 1)
         layout.addLayout(side, 1)
         self.refresh_board()
 
+    def refresh_guests(self):
+        if self.personas is None:
+            return
+        selected = self.guest_combo.currentData()
+        with QSignalBlocker(self.guest_combo):
+            self.guest_combo.clear()
+            self.guest_combo.addItem(tr("Sem persona convidada"))
+            for guest in self.personas():
+                self.guest_combo.addItem(guest["label"], guest)
+                if selected and (guest["source"], guest["id"]) == (selected["source"], selected["id"]):
+                    self.guest_combo.setCurrentIndex(self.guest_combo.count() - 1)
+
     def reset_match(self):
-        if self.waiting:
+        if self.waiting or self.reviewing:
             return
         self.match = ChessMatch()
         self.player = self.color.currentData()
@@ -221,6 +294,11 @@ class ChessDialog(QDialog):
         self.selected = ""
         self.turn_error = ""
         self.history.clear()
+        self.guest = None
+        if self.personas is not None:
+            self.details.setTabVisible(1, False)
+            self.details.setCurrentIndex(0)
+            self.review_text.clear()
         self.advance_turn()
 
     def board_index(self, index: int) -> int:
@@ -254,6 +332,8 @@ class ChessDialog(QDialog):
         self.selected = ""
         self.turn_error = ""
         moves = self.match.game.move_history
+        if len(moves) == 1 and self.personas is not None:
+            self.guest = self.guest_combo.currentData()
         number = (len(moves) + 1) // 2
         if len(moves) % 2:
             self.history.addItem(f"{number}.   {move}")
@@ -267,6 +347,66 @@ class ChessDialog(QDialog):
             self.ask_model()
         else:
             self.refresh_board()
+            if self.guest and self.match.result():
+                self.start_persona_review()
+
+    def start_persona_review(self):
+        outcome = self.match.result()
+        if self.reviewing or not self.guest or not outcome:
+            return
+        game = self.match.game
+        settings = self.guest["settings"]
+        model = settings.get("model", "")
+        if self.models.findText(model) < 0:
+            model = self.models.currentText()
+        self.details.setTabVisible(1, True)
+        self.details.setCurrentIndex(1)
+        self.review_text.clear()
+        self.review_text.hide()
+        if not model:
+            self.review_status.setText(tr("Nenhum modelo do Ollama disponível."))
+            self.retry_review.show()
+            return
+
+        name = self.guest["name"]
+        persona_prompt = settings.get("system_prompt", "")
+        instruction = tr("Você é {name}, uma persona convidada para assistir a uma partida de xadrez.").format(name=name)
+        instruction += " " + tr("Dê sua opinião em português em três a cinco frases. Comente o lance que encerrou a partida e, se quiser, um lance anterior. Ao citar um lance, copie seu número e suas casas do registro. Termine com uma dica geral, sem propor lances específicos.")
+        history = describe_moves(game)
+        game_record = "\n".join((
+            tr("Cor do jogador humano: {color}").format(color=tr("Brancas" if self.player == "w" else "Pretas")),
+            tr("Resultado: {outcome}").format(outcome=tr(outcome)),
+            tr("Último lance: {move}").format(move=history.rsplit("\n", 1)[-1]),
+            f"FEN: {game.get_fen()}",
+            tr("Todos os lances, em ordem:"),
+            history,
+        ))
+        messages = [
+            {"role": "system", "content": "\n\n".join(filter(None, (persona_prompt, instruction)))},
+            {"role": "user", "content": game_record},
+        ]
+        self.reviewing = True
+        self.review_status.setText(tr("{name} está analisando a partida…").format(name=name))
+        self.retry_review.hide()
+        self.refresh_board()
+        context_tokens = max(2048, 768 + len(game.move_history) * 24 + len(persona_prompt.encode("utf-8")))
+        Thread(
+            target=request_persona_review,
+            args=(self.client.base_url, self.signals, model, messages,
+                  settings.get("temperature", 0.7), context_tokens),
+            daemon=True,
+        ).start()
+
+    def persona_review_ready(self, opinion: str):
+        self.reviewing = False
+        if opinion:
+            self.review_status.setText(self.guest["name"])
+            self.review_text.setPlainText(opinion)
+            self.review_text.show()
+        else:
+            self.review_status.setText(tr("Não foi possível obter a opinião da persona."))
+        self.retry_review.setVisible(not opinion)
+        self.refresh_board()
 
     def ask_model(self):
         model = self.models.currentText()
@@ -336,8 +476,10 @@ class ChessDialog(QDialog):
         else:
             status = tr("Vez de {model}.").format(model=model)
         self.status.setText(status)
-        self.new_game.setEnabled(not self.waiting and bool(model))
+        self.new_game.setEnabled(not self.waiting and not self.reviewing and bool(model))
         self.color.setEnabled(not self.waiting)
         self.difficulty_combo.setEnabled(not self.waiting)
         self.models.setEnabled(not self.waiting and self.models.count() > 0)
+        if self.personas is not None:
+            self.guest_combo.setEnabled(not self.waiting and (not game.move_history or bool(outcome)))
         self.retry.setVisible(not self.waiting and not human_turn and not outcome and bool(model))

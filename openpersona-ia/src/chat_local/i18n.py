@@ -157,6 +157,15 @@ Renomear conversa|Rename chat|チャット名を変更
 Nome da conversa:|Chat name:|チャット名：
 Criar atalho na Área de Trabalho|Create desktop shortcut|デスクトップにショートカットを作成
 Exportar conversa|Export chat|チャットをエクスポート
+Ocultar conversa|Hide chat|チャットを非表示にする
+Conversas ocultas|Hidden chats|非表示のチャット
+Restaurar conversa|Restore chat|チャットを再表示する
+Nenhuma conversa oculta.|No hidden chats.|非表示のチャットはありません。
+Pare a geração antes de ocultar esta conversa.|Stop generation before hiding this chat.|このチャットを非表示にする前に、生成を停止してください。
+Envie ou remova os anexos antes de ocultar esta conversa.|Send or remove attachments before hiding this chat.|このチャットを非表示にする前に、添付ファイルを送信または削除してください。
+Conversa ocultada. Você pode restaurá-la em Conversas ocultas.|Chat hidden. You can restore it from Hidden chats.|チャットを非表示にしました。「非表示のチャット」から再表示できます。
+Conversa restaurada.|Chat restored.|チャットを再表示しました。
+A conversa deste atalho está em Conversas ocultas.|This shortcut points to a chat in Hidden chats.|このショートカットのチャットは「非表示のチャット」にあります。
 Copiar última resposta|Copy last reply|最後の回答をコピー
 Ouvir última resposta|Read last reply aloud|最後の回答を読み上げ
 Regenerar resposta|Regenerate reply|回答を再生成
@@ -288,6 +297,20 @@ Pretas|Black|黒
 Jogar de|Play as|手番
 Tentar lance novamente|Retry move|指し手を再試行
 Lances da partida|Move history|棋譜
+Convidar persona|Invite persona|ペルソナを招待
+Sem persona convidada|No guest persona|招待するペルソナなし
+Escolha um chat ou uma persona da biblioteca antes do primeiro lance. Ela comenta a partida ao final.|Choose a chat or a library persona before the first move to get their take after the game.|初手の前にチャットまたはライブラリのペルソナを選ぶと、対局後に感想を聞けます。
+Chat · {name}|Chat · {name}|チャット · {name}
+Opinião da persona|Persona's take|ペルソナの感想
+Tentar análise novamente|Retry review|振り返りを再試行
+{name} está analisando a partida…|{name} is reviewing the game…|{name}が対局を振り返っています…
+Não foi possível obter a opinião da persona.|Could not get the persona's take.|ペルソナの感想を取得できませんでした。
+Você é {name}, uma persona convidada para assistir a uma partida de xadrez.|You are {name}, a persona invited to watch a chess game.|あなたはチェスの対局に観戦者として招待されたペルソナ、{name}です。
+Dê sua opinião em português em três a cinco frases. Comente o lance que encerrou a partida e, se quiser, um lance anterior. Ao citar um lance, copie seu número e suas casas do registro. Termine com uma dica geral, sem propor lances específicos.|Give your opinion in English in three to five sentences. Comment on the final move and optionally an earlier move. When citing a move, copy its number and squares from the record. End with a general tip without suggesting specific moves.|日本語で3〜5文の感想を書いてください。最後の指し手について述べ、必要ならそれ以前の指し手にも触れてください。指し手を挙げるときは棋譜から手数とマスをそのまま写してください。最後に、具体的な指し手を提案せず、一般的な助言を一つ添えてください。
+Cor do jogador humano: {color}|Human player's color: {color}|プレイヤーの手番：{color}
+Resultado: {outcome}|Result: {outcome}|結果：{outcome}
+Último lance: {move}|Last move: {move}|最後の指し手：{move}
+Todos os lances, em ordem:|All moves in order:|すべての指し手（時系列順）：
 O mapa indica o símbolo certo. Chance de mentira por setor · {chance}%|The map shows the correct symbol. Chance of a lie per sector · {chance}%|地図は正しい記号を示します。区画ごとに相棒がうそをつく確率 · {chance}%
 Conversa com o copiloto|Copilot conversation|相棒との会話
 Mensagem para o copiloto|Message to copilot|相棒へのメッセージ
@@ -550,6 +573,78 @@ Sua vez. Escolha uma peça que encaixe na ponta.|Your turn. Choose a piece that 
 Tentar de novo|Try again|もう一度試す
 Fácil usa só as peças da solução. Normal e Difícil acrescentam caminhos sem saída.|Easy uses only the pieces needed to solve the puzzle. Normal and Hard add dead ends.|かんたんでは解答に必要な部品のみを使います。ふつうとむずかしいでは行き止まりのルートが追加されます。
 Modelo para os jogos|Game model|ゲーム用モデル
+Desempenho|Performance|パフォーマンス
+Pesquisa e escrita|Research and writing|調査と執筆
+Liberar memória|Free memory|メモリを解放
+Histórico de desempenho|Performance history|パフォーマンス履歴
+Modelo carregado|Loaded model|読み込み済みモデル
+Atualizar lista|Refresh list|一覧を更新
+Modelo descarregado: {model}|Model unloaded: {model}|モデルを解放しました：{model}
+O modelo ainda está carregado: {model}|Model is still loaded: {model}|モデルはまだ読み込まれています：{model}
+Nenhum modelo carregado.|No models loaded.|読み込み済みのモデルはありません。
+Aguarde a geração terminar antes de liberar memória.|Wait for generation to finish before freeing memory.|生成が終わってからメモリを解放してください。
+Todos os modelos|All models|すべてのモデル
+Data e hora|Date and time|日時
+Primeiro texto (s)|First text (s)|最初のテキスト（秒）
+Tokens/s|Tokens/s|トークン/秒
+Pico de VRAM (GiB)|Peak VRAM (GiB)|ピークVRAM（GiB）
+Até 300 respostas de chat. O pico de VRAM é o uso total medido nas GPUs.|Up to 300 chat replies. Peak VRAM is the total measured usage across GPUs.|最大300件のチャット回答を表示します。ピークVRAMはGPU全体で測定した使用量です。
+Nenhuma medição de chat registrada.|No chat measurements recorded.|チャットの測定記録はまだありません。
+O Ollama não conseguiu concluir o pedido. Tente novamente.|Ollama could not complete the request. Try again.|Ollamaがリクエストを完了できませんでした。もう一度お試しください。
+Caderno de pesquisa|Research notebook|調査ノート
+Resposta fixada|Pinned reply|固定した回答
+Seu comentário|Your comment|コメント
+Salvar comentário|Save comment|コメントを保存
+Comentário salvo.|Comment saved.|コメントを保存しました。
+Abrir no chat|Open in chat|チャットで開く
+Fixe respostas nos chats para reuni-las aqui.|Pin replies in chats to collect them here.|チャットで回答を固定すると、ここに集まります。
+Rascunho e revisão|Draft and review|下書きとレビュー
+Persona autora|Writing persona|執筆ペルソナ
+Persona revisora|Reviewing persona|レビューペルソナ
+Escolha uma persona|Choose a persona|ペルソナを選択
+O que você quer escrever?|What do you want to write?|何を書きたいですか？
+Gerar rascunho e revisão|Generate draft and review|下書きとレビューを生成
+Gerar versão revisada|Generate revised version|改訂版を生成
+Rascunho|Draft|下書き
+Revisão|Review|レビュー
+Versão revisada|Revised version|改訂版
+Escolha duas personas diferentes e descreva o que quer escrever.|Choose two different personas and describe what you want to write.|異なるペルソナを2つ選び、書きたい内容を入力してください。
+Comparador de prompts|Prompt comparison|プロンプト比較
+Mesma pergunta para A e B|Same question for A and B|AとBに共通の質問
+Instruções A|Instructions A|指示A
+Instruções B|Instructions B|指示B
+Resposta A|Answer A|回答A
+Resposta B|Answer B|回答B
+Digite uma pergunta e duas versões diferentes das instruções.|Enter a question and two different versions of the instructions.|質問と、異なる2種類の指示を入力してください。
+Modo aula|Lesson mode|授業モード
+Persona padrão|Default persona|標準ペルソナ
+Assunto da aula|Lesson topic|授業のテーマ
+Iniciar aula|Start lesson|授業を開始
+Responder|Reply|回答する
+Aula|Lesson|授業
+Digite o assunto da aula.|Enter the lesson topic.|授業のテーマを入力してください。
+Leitura de PDFs locais|Read local PDFs|ローカルPDFを読む
+Abrir PDF|Open PDF|PDFを開く
+Pergunte sobre o PDF|Ask about the PDF|PDFについて質問
+Perguntar|Ask|質問する
+Resposta|Answer|回答
+Trechos citados|Cited passages|引用箇所
+Lendo o PDF…|Reading PDF…|PDFを読み込み中…
+Não foi possível abrir o PDF.|Could not open the PDF.|PDFを開けませんでした。
+{count} páginas lidas.|{count} pages read.|{count}ページを読み込みました。
+Este PDF não tem texto selecionável.|This PDF has no selectable text.|このPDFには選択できるテキストがありません。
+Abra um PDF com texto e digite uma pergunta.|Open a PDF with text and enter a question.|テキストを含むPDFを開き、質問を入力してください。
+Página {number}|Page {number}|{number}ページ
+O modelo não citou trechos.|The model did not cite any passages.|モデルは箇所を引用しませんでした。
+Jogo da Velha|Tic-tac-toe|三目並べ
+Faça uma linha de três contra um modelo local.|Make a line of three against a local model.|ローカルモデルを相手に、マークを3つ並べましょう。
+Você joga de X. {model} joga de O.|You play X. {model} plays O.|あなたはX、{model}はOです。
+Casa {number}: {mark}|Square {number}: {mark}|マス{number}：{mark}
+Você venceu!|You win!|あなたの勝ちです！
+O modelo venceu.|The model wins.|モデルの勝ちです。
+Empate!|Draw!|引き分けです！
+Não foi possível obter a jogada do Ollama.|Could not get a move from Ollama.|Ollamaから指し手を取得できませんでした。
+O modelo escolheu uma casa inválida.|The model chose an invalid square.|モデルが無効なマスを選びました。
 Dispute uma partida de xadrez contra a IA.|Play a game of chess against the AI.|AIとチェスで対局します。
 Combine pistas com o copiloto para abrir as portas.|Share clues with your copilot to open the doors.|相棒と手がかりを合わせて扉を開けます。
 Faça perguntas à testemunha e descubra o objeto e a sala.|Question the witness to find the missing object and its room.|目撃者に質問して、なくなった品物と部屋を特定します。

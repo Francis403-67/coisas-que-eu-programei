@@ -57,6 +57,7 @@ class Database:
                 fast_mode INTEGER NOT NULL DEFAULT 0,
                 block_repetitive_thinking INTEGER NOT NULL DEFAULT 1,
                 is_favorite INTEGER NOT NULL DEFAULT 0,
+                is_hidden INTEGER NOT NULL DEFAULT 0,
                 voice_language TEXT NOT NULL DEFAULT '',
                 voice_id TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -130,6 +131,10 @@ class Database:
             self.connection.execute(
                 "ALTER TABLE chats ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0"
             )
+        if "is_hidden" not in columns:
+            self.connection.execute(
+                "ALTER TABLE chats ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0"
+            )
         if "voice_language" not in columns:
             self.connection.execute(
                 "ALTER TABLE chats "
@@ -173,6 +178,15 @@ class Database:
                 persona_id INTEGER NOT NULL REFERENCES persona_templates(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS generation_history (
+                id INTEGER PRIMARY KEY,
+                model TEXT NOT NULL,
+                first_text REAL NOT NULL,
+                tokens_per_second REAL,
+                vram_peak INTEGER,
+                measured_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS generation_history_model ON generation_history(model, id);
         """)
         for kind, source in (("chats", "chats"), ("personas", "persona_templates"), ("prompts", "saved_prompts")):
             self.connection.execute(f"""
@@ -444,12 +458,14 @@ class Database:
             )
         return branch_id
 
-    def list_chats(self) -> list[sqlite3.Row]:
-        return list(
-            self.connection.execute(
-                "SELECT * FROM chats ORDER BY is_favorite DESC, updated_at DESC, id DESC"
-            )
-        )
+    def list_chats(self, *, hidden: bool | None = None) -> list[sqlite3.Row]:
+        return list(self.connection.execute(
+            """
+            SELECT * FROM chats WHERE ? IS NULL OR is_hidden = ?
+            ORDER BY is_favorite DESC, updated_at DESC, id DESC
+            """,
+            (hidden, hidden),
+        ))
 
     def get_chat(self, chat_id: int) -> sqlite3.Row | None:
         return self.connection.execute(
@@ -542,6 +558,12 @@ class Database:
         )
         self.connection.commit()
 
+    def set_chat_hidden(self, chat_id: int, hidden: bool):
+        with self.connection:
+            self.connection.execute(
+                "UPDATE chats SET is_hidden = ? WHERE id = ?", (hidden, chat_id),
+            )
+
     def add_message(
         self,
         chat_id: int,
@@ -621,10 +643,10 @@ class Database:
                     """
                     INSERT INTO chats (
                         title, model, system_prompt, temperature, icon_path,
-                        fast_mode, block_repetitive_thinking, is_favorite,
+                        fast_mode, block_repetitive_thinking, is_favorite, is_hidden,
                         voice_language, voice_id, created_at, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         chat["title"],
@@ -635,6 +657,7 @@ class Database:
                         chat["fast_mode"],
                         chat["block_repetitive_thinking"],
                         chat["is_favorite"],
+                        chat.get("is_hidden", 0),
                         chat["voice_language"],
                         chat["voice_id"],
                         chat["created_at"],
@@ -646,9 +669,9 @@ class Database:
                     """
                     INSERT INTO messages (
                         chat_id, role, content, image_paths, thinking,
-                        interrupted, created_at
+                        interrupted, created_at, pinned, pin_note
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -659,6 +682,8 @@ class Database:
                             message["thinking"],
                             message["interrupted"],
                             message["created_at"],
+                            message.get("pinned", 0),
+                            message.get("pin_note", ""),
                         )
                         for message in chat["messages"]
                     ],
@@ -723,6 +748,32 @@ class Database:
                 "UPDATE messages SET pin_note = ? WHERE chat_id = ? AND id = ? AND pinned = 1",
                 (note, chat_id, message_id),
             )
+
+    def research_pins(self):
+        return self.connection.execute("""
+            SELECT messages.id, messages.chat_id, chats.title, messages.content, messages.pin_note
+            FROM messages JOIN chats ON chats.id = messages.chat_id
+            WHERE messages.pinned = 1 AND chats.is_hidden = 0 ORDER BY messages.id DESC
+        """).fetchall()
+
+    def record_performance(self, model, first_text, tokens_per_second, vram_peak):
+        with self.connection:
+            self.connection.execute("""
+                INSERT INTO generation_history(model, first_text, tokens_per_second, vram_peak)
+                VALUES (?, ?, ?, ?)
+            """, (model, first_text, tokens_per_second, vram_peak))
+
+    def performance_models(self):
+        return [row[0] for row in self.connection.execute(
+            "SELECT DISTINCT model FROM generation_history ORDER BY model COLLATE NOCASE",
+        )]
+
+    def performance_history(self, model=None):
+        return self.connection.execute("""
+            SELECT model, first_text, tokens_per_second, vram_peak,
+                   datetime(measured_at, 'localtime') AS measured_at
+            FROM generation_history WHERE ? IS NULL OR model = ? ORDER BY id DESC LIMIT 300
+        """, (model, model)).fetchall()
 
     def set_pinned(self, chat_id: int, message_id: int, pinned: bool):
         with self.connection:

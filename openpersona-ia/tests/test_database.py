@@ -100,6 +100,7 @@ def test_add_icon_column_to_existing_database(tmp_path):
     assert database.get_chat(1)["icon_path"] == ""
     assert database.get_chat(1)["fast_mode"] == 0
     assert database.get_chat(1)["block_repetitive_thinking"] == 1
+    assert database.list_chats(hidden=False)[0]["id"] == 1
     assert database.list_messages(1)[0]["image_paths"] == "[]"
     assert database.list_messages(1)[0]["thinking"] == ""
     assert database.list_messages(1)[0]["interrupted"] == 0

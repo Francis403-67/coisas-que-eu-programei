@@ -199,6 +199,7 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
                 bool(source_chat.get("block_repetitive_thinking", True))
             ),
             "is_favorite": int(bool(source_chat.get("is_favorite", False))),
+            "is_hidden": int(source_chat.get("is_hidden") in (True, 1)),
             "voice_language": str(source_chat.get("voice_language", "")),
             "voice_id": str(source_chat.get("voice_id", "")),
             "created_at": str(source_chat.get("created_at", "")),
@@ -219,13 +220,18 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
             if not isinstance(images, list) or any(image is None for image in images):
                 raise ValueError("A lista de imagens de uma mensagem está inválida.")
             image_paths = [restore_asset(image, "imagem.png") for image in images]
+            interrupted = int(bool(source_message.get("interrupted", False)))
+            pinned = int(role == "assistant" and not interrupted and bool(content.strip())
+                         and source_message.get("pinned") in (True, 1))
             chat["messages"].append(
                 {
                     "role": role,
                     "content": content,
                     "image_paths": image_paths,
                     "thinking": str(source_message.get("thinking", "")),
-                    "interrupted": int(bool(source_message.get("interrupted", False))),
+                    "interrupted": interrupted,
+                    "pinned": pinned,
+                    "pin_note": str(source_message.get("pin_note", "")) if pinned else "",
                     "created_at": str(source_message.get("created_at", "")),
                 }
             )

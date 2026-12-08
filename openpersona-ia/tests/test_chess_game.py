@@ -1,4 +1,5 @@
 import json
+import sys
 import time
 from io import BytesIO
 
@@ -127,3 +128,84 @@ def wait_for_model(app, dialog):
         app.processEvents()
         time.sleep(0.01)
     assert not dialog.waiting
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux persona invitation")
+def test_invited_chat_persona_comments_on_the_full_match_and_can_retry(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    requests = []
+    replies = iter(("e7e5", "d8h4"))
+
+    def review(self, model, messages, temperature, **limits):
+        requests.append((model, messages, temperature, limits))
+        if len(requests) == 1:
+            raise OllamaError("Ollama indisponível")
+        yield "content", "O segundo lance decidiu a partida."
+
+    monkeypatch.setattr(OllamaClient, "list_models", lambda _: ["adversario", "persona"])
+    monkeypatch.setattr(OllamaClient, "choose_chess_move", lambda *args: next(replies))
+    monkeypatch.setattr(OllamaClient, "stream_chat_events", review)
+    monkeypatch.setattr(app_module, "data_directory", lambda: tmp_path)
+    window = app_module.MainWindow()
+    try:
+        window.database.save_persona_template("Clara", {
+            "model": "persona", "system_prompt": "Seja uma treinadora paciente.", "temperature": 0.3,
+        })
+        chat_id = window.database.create_chat("Treinadora do chat", "persona", "Fale como uma treinadora.", 0.3)
+        window.database.add_message(chat_id, "user", "Texto do histórico que não pertence ao xadrez.")
+        hidden_id = window.database.create_chat("Chat ocultado", "persona")
+        window.database.set_chat_hidden(hidden_id, True)
+        window.open_chess()
+        dialog = window.chess_dialog
+        assert [dialog.guest_combo.itemText(i) for i in range(dialog.guest_combo.count())] == [
+            "Sem persona convidada", "Clara", "Chat · Treinadora do chat",
+        ]
+        dialog.guest_combo.setCurrentIndex(2)
+        window.open_chess()
+        assert dialog.guest_combo.currentText() == "Chat · Treinadora do chat"
+        dialog.cells[Game.xy2i("f2")].click()
+        dialog.cells[Game.xy2i("f3")].click()
+        wait_for_model(app, dialog)
+        assert not dialog.guest_combo.isEnabled()
+        assert requests == []
+        dialog.cells[Game.xy2i("g2")].click()
+        dialog.cells[Game.xy2i("g4")].click()
+        wait_for_model(app, dialog)
+        wait_for_review(app, dialog)
+        assert not dialog.retry_review.isHidden()
+        model, messages, temperature, limits = requests[0]
+        assert model == "persona" and temperature == 0.3
+        assert limits["think"] is False
+        assert "Fale como uma treinadora." in messages[0]["content"]
+        assert "Treinadora do chat" in messages[0]["content"]
+        assert not any("Texto do histórico" in message["content"] for message in messages)
+        assert "Xeque-mate. As pretas venceram." in messages[1]["content"]
+        assert messages[1]["content"].splitlines()[-4:] == [
+            "1. Brancas · Peão f2f3", "1... Pretas · Peão e7e5",
+            "2. Brancas · Peão g2g4", "2... Pretas · Dama d8h4",
+        ]
+        assert dialog.match.game.get_fen() in messages[1]["content"]
+
+        dialog.guest_combo.setCurrentIndex(0)
+        dialog.retry_review.click()
+        wait_for_review(app, dialog)
+        assert requests[0] == requests[1]
+        assert dialog.details.currentWidget() is dialog.review_panel
+        assert dialog.review_text.toPlainText() == "O segundo lance decidiu a partida."
+        assert dialog.history.count() == 2
+        dialog.new_game.click()
+        assert not dialog.details.isTabVisible(1)
+        assert dialog.history.count() == 0
+        assert dialog.guest is None
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def wait_for_review(app, dialog):
+    deadline = time.monotonic() + 3
+    while dialog.reviewing and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert not dialog.reviewing

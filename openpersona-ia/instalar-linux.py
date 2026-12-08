@@ -11,6 +11,7 @@ from pathlib import Path
 
 TITLE = "Instalar OPENpersona.ia"
 SOURCE = Path(__file__).resolve().parent
+APP_ICON = Path("packaging/openpersona-ia.png")
 
 
 def data_home():
@@ -24,13 +25,32 @@ def desktop_command(path):
     return '"' + quoted.replace("\\", "\\\\").replace("%", "%%") + '"'
 
 
+def write_app_shortcut(destination, launcher, icon):
+    entry = destination / "applications" / "openpersona-ia.desktop"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    icon_value = str(icon).translate(str.maketrans({"\\": r"\\", "\n": r"\n", "\r": r"\r", "\t": r"\t"}))
+    staged_entry = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=entry.parent, delete=False) as file:
+            staged_entry = Path(file.name)
+            file.write(
+                "[Desktop Entry]\nType=Application\nName=OPENpersona.ia\n"
+                f"Exec={desktop_command(launcher)}\nIcon={icon_value}\n"
+                "Terminal=false\nCategories=Utility;\n"
+            )
+        staged_entry.chmod(0o644)
+        staged_entry.replace(entry)
+    finally:
+        if staged_entry is not None:
+            staged_entry.unlink(missing_ok=True)
+    return entry
+
+
 def install(source, destination, log):
     versions = destination / "openpersona-ia" / "instalacoes"
     versions.mkdir(parents=True, exist_ok=True)
     environment = Path(tempfile.mkdtemp(prefix="app-", dir=versions))
     launcher = environment / "bin" / "openpersona-ia"
-    entry = destination / "applications" / "openpersona-ia.desktop"
-    staged_entry = None
     try:
         subprocess.run([sys.executable, "-m", "venv", str(environment)], check=True, stdout=log, stderr=subprocess.STDOUT)
         subprocess.run(
@@ -39,19 +59,10 @@ def install(source, destination, log):
         )
         if not launcher.is_file():
             raise OSError("O ambiente não gerou o iniciador do aplicativo.")
-        entry.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=entry.parent, delete=False) as file:
-            staged_entry = Path(file.name)
-            file.write(
-                "[Desktop Entry]\nType=Application\nName=OPENpersona.ia\n"
-                f"Exec={desktop_command(launcher)}\nIcon=applications-internet\n"
-                "Terminal=false\nCategories=Utility;\n"
-            )
-        staged_entry.chmod(0o644)
-        staged_entry.replace(entry)
+        icon = environment / APP_ICON.name
+        shutil.copyfile(source / APP_ICON, icon)
+        write_app_shortcut(destination, launcher, icon)
     except BaseException:
-        if staged_entry is not None:
-            staged_entry.unlink(missing_ok=True)
         shutil.rmtree(environment, ignore_errors=True)
         raise
     return launcher

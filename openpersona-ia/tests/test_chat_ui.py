@@ -1,14 +1,17 @@
 import base64
 import os
+import sys
 import time
 import json
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPointF, Qt, QUrl
+import pytest
+
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPointF, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPixmap
-from PySide6.QtWidgets import QApplication, QBoxLayout, QDialogButtonBox, QToolButton
+from PySide6.QtWidgets import QApplication, QBoxLayout, QDialogButtonBox, QListWidget, QToolButton
 
 import chat_local.app as app_module
 from chat_local.database import Database
@@ -1139,5 +1142,58 @@ def test_pinned_response_navigation_and_reopen(tmp_path, monkeypatch):
         window.handle_message_action(url)
         window.populate_pins()
         assert not window.pins_menu.actions()[0].isEnabled()
+    finally:
+        window.close()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux chat menu")
+def test_hidden_chat_stays_out_of_search_and_can_be_restored_after_reopen(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(app_module, "data_directory", lambda: tmp_path)
+    monkeypatch.setattr(app_module.OllamaClient, "list_models", lambda _: ["local"])
+    window = app_module.MainWindow()
+    try:
+        window.create_chat("Projeto ocultável")
+        chat_id = window.chat_id
+        window.database.add_message(chat_id, "user", "trecho exclusivo")
+        with window.database.connection as db:
+            db.execute("INSERT INTO chat_tags VALUES (?, ?)", (chat_id, "pessoal"))
+        window.input_edit.setPlainText("Rascunho preservado")
+        window.hide_chat_action.trigger()
+        assert window.chat_id is None
+        assert window.chat_list.count() == 0
+        assert not window.hide_chat_action.isEnabled()
+        assert window.tag_filter.findData("pessoal") == -1
+        window.chat_search.setText("trecho exclusivo")
+        assert window.chat_list.count() == 0
+    finally:
+        window.close()
+
+    window = app_module.MainWindow(initial_chat_id=chat_id)
+    try:
+        assert window.chat_id is None
+        assert window.chat_list.count() == 0
+        titles = []
+
+        def restore_from_dialog():
+            dialog = app.activeModalWidget()
+            items = dialog.findChild(QListWidget)
+            buttons = dialog.findChild(QDialogButtonBox)
+            titles.extend(items.item(row).text() for row in range(items.count()))
+            for button in buttons.buttons():
+                if buttons.buttonRole(button) == QDialogButtonBox.ButtonRole.AcceptRole:
+                    button.click()
+                    return
+            dialog.reject()
+
+        QTimer.singleShot(0, restore_from_dialog)
+        window.open_hidden_chats()
+        assert titles == ["Projeto ocultável"]
+        assert window.chat_list.count() == 1
+        assert window.chat_id == chat_id
+        assert window.tag_filter.findData("pessoal") != -1
+        assert window.input_edit.toPlainText() == "Rascunho preservado"
+        assert "trecho exclusivo" in window.messages_edit.toPlainText()
+        assert window.database.list_chats(hidden=True) == []
     finally:
         window.close()

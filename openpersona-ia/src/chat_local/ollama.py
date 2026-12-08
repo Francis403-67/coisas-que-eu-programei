@@ -133,6 +133,36 @@ class OllamaClient:
             method="POST",
         )
 
+    def choose_tic_tac_toe_move(self, model: str, board: tuple[str, ...]) -> int:
+        available = [index for index, mark in enumerate(board, 1) if not mark]
+        squares = [mark or str(index) for index, mark in enumerate(board, 1)]
+        rows = "\n".join(" | ".join(squares[start:start + 3]) for start in (0, 3, 6))
+        payload = {
+            "model": model, "stream": False, "think": False,
+            "messages": [
+                {"role": "system", "content": (
+                    "Play tic-tac-toe as O. X is your opponent. Choose one numbered empty square. "
+                    "Win with a third O in a row, column, or diagonal if you can. Otherwise block "
+                    "an immediate win by X. Return only the JSON object with your square number."
+                )},
+                {"role": "user", "content": f"Board:\n{rows}\nEmpty squares: {available}"},
+            ],
+            "format": {
+                "type": "object",
+                "properties": {"square": {"type": "integer", "enum": available}},
+                "required": ["square"], "additionalProperties": False,
+            },
+            "options": {"temperature": 0.1, "num_ctx": 2048, "num_predict": 32},
+        }
+        try:
+            with request.urlopen(self._chat_request(payload), timeout=45) as response:
+                square = json.loads(json.load(response)["message"]["content"])["square"]
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise OllamaError("Não foi possível obter a jogada do Ollama.") from exc
+        if type(square) is not int or square not in available:
+            raise OllamaError("O modelo escolheu uma casa inválida.")
+        return square - 1
+
     def stream_chat_events(
         self,
         model: str,

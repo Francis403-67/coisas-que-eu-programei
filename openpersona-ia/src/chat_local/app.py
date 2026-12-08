@@ -314,6 +314,7 @@ class MainWindow(QMainWindow):
         self.worker_thread = None
         self.worker = None
         self.chess_dialog = None
+        self.pending_generation_metrics = None
         self.generating_chat_id = None
         self.continuing_message_id = None
         self.regenerating_message_id = None
@@ -367,6 +368,11 @@ class MainWindow(QMainWindow):
         conversation_menu.addAction(tr("Renomear chat"), self.rename_chat)
         conversation_menu.addAction(tr("Criar atalho na Área de Trabalho"), self.create_desktop_shortcut)
         conversation_menu.addAction(tr("Exportar conversa"), self.export_current_chat)
+        self.hide_chat_action = None
+        if sys.platform.startswith("linux"):
+            conversation_menu.addSeparator()
+            self.hide_chat_action = conversation_menu.addAction(tr("Ocultar conversa"), self.hide_current_chat)
+            conversation_menu.addAction(tr("Conversas ocultas"), self.open_hidden_chats)
         conversation_menu.addSeparator()
         self.pins_menu = conversation_menu.addMenu(tr("Respostas fixadas"))
         self.pins_menu.aboutToShow.connect(self.populate_pins)
@@ -433,6 +439,16 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(tr("Modo leve…"), self.open_light_mode_settings)
         if sys.platform.startswith("linux"):
             tools_menu.addAction(tr("Monitor de GPU"), self.open_gpu_monitor)
+            performance = tools_menu.addMenu(tr("Desempenho"))
+            performance.addAction(tr("Liberar memória"), lambda: self.open_local_tool("MemoryDialog"))
+            performance.addAction(tr("Histórico de desempenho"), lambda: self.open_local_tool("PerformanceDialog"))
+            workspace = tools_menu.addMenu(tr("Pesquisa e escrita"))
+            for label, dialog in (
+                ("Rascunho e revisão", "DraftReviewDialog"), ("Modo aula", "LessonDialog"),
+                ("Caderno de pesquisa", "NotebookDialog"), ("Comparador de prompts", "PromptComparisonDialog"),
+                ("Leitura de PDFs locais", "PdfQuestionDialog"),
+            ):
+                workspace.addAction(tr(label), lambda checked=False, dialog=dialog: self.open_local_tool(dialog))
         if sys.platform == "win32" or sys.platform.startswith("linux"):
             tools_menu.addAction(tr("Atualizações"), self.open_updates)
         tools_menu.addSeparator()
@@ -655,6 +671,27 @@ class MainWindow(QMainWindow):
 
     def record_generation_metrics(self, model, latency, rate, counts):
         self.latest_generation_metrics = (model, latency, rate, counts)
+        self.pending_generation_metrics = self.latest_generation_metrics
+
+    def open_local_tool(self, name):
+        from chat_local import local_tools
+
+        dialog = getattr(local_tools, name)(self)
+        try:
+            dialog.exec()
+            source = getattr(dialog, "source_message", None)
+            if source is not None:
+                chat_id, message_id = source
+                with QSignalBlocker(self.chat_search), QSignalBlocker(self.tag_filter):
+                    self.chat_search.clear()
+                    self.tag_filter.setCurrentIndex(0)
+                self.tabs.setCurrentWidget(self.chat_tab)
+                if self.chat_id != chat_id:
+                    self.open_chat_id(chat_id)
+                self.load_chats()
+                self.jump_to_message(message_id)
+        finally:
+            dialog.deleteLater()
 
     def open_updates(self):
         from chat_local.updates import UpdateDialog
@@ -778,6 +815,8 @@ class MainWindow(QMainWindow):
             ("Museu das Coisas Perdidas", "Faça perguntas à testemunha e descubra o objeto e a sala.", self.open_museum),
             ("Ilha das Engrenagens", "Monte uma máquina em turnos, combinando símbolos com a IA.", self.open_gear_game),
         )
+        if sys.platform.startswith("linux"):
+            games += (("Jogo da Velha", "Faça uma linha de três contra um modelo local.", self.open_tic_tac_toe),)
         self.games_grid = QGridLayout()
         for index, (name, description, launch) in enumerate(games):
             card = QWidget()
@@ -836,6 +875,11 @@ class MainWindow(QMainWindow):
 
         self.open_model_game(GearGameDialog, tr("Ilha das Engrenagens"))
 
+    def open_tic_tac_toe(self):
+        from chat_local.tic_tac_toe import TicTacToeDialog
+
+        self.open_model_game(TicTacToeDialog, tr("Jogo da Velha"))
+
     def open_model_game(self, dialog_type, title):
         model = self.selected_game_model()
         if model not in self.installed_models:
@@ -865,16 +909,28 @@ class MainWindow(QMainWindow):
                     tr("O tabuleiro precisa do Chessnut. Reinstale as dependências com pip install -e ."),
                 )
                 return
-            self.chess_dialog = ChessDialog(self, self.ollama, self.installed_models, model)
+            personas = self.chess_guests if sys.platform.startswith("linux") else None
+            self.chess_dialog = ChessDialog(self, self.ollama, self.installed_models, model, personas=personas)
         elif self.tabs.currentWidget() is self.games_tab and not self.chess_dialog.waiting:
             with QSignalBlocker(self.chess_dialog.models):
                 self.chess_dialog.models.clear()
                 self.chess_dialog.models.addItems(self.installed_models)
                 self.chess_dialog.models.setCurrentText(model)
             self.chess_dialog.refresh_board()
+        self.chess_dialog.refresh_guests()
         self.chess_dialog.show()
         self.chess_dialog.raise_()
         self.chess_dialog.activateWindow()
+
+    def chess_guests(self):
+        for persona in self.database.list_persona_templates():
+            yield {**persona, "source": "persona", "label": persona["name"]}
+        for chat in self.database.list_chats(hidden=False):
+            yield {
+                "id": chat["id"], "source": "chat", "name": chat["title"],
+                "label": tr("Chat · {name}").format(name=chat["title"]),
+                "settings": {key: chat[key] for key in ("model", "system_prompt", "temperature")},
+            }
 
     def open_appearance_settings(self):
         dialog = AppearanceDialog(self, self.appearance_settings)
@@ -937,6 +993,8 @@ class MainWindow(QMainWindow):
 
     def update_welcome(self):
         has_chat = self.chat_id is not None
+        if self.hide_chat_action is not None:
+            self.hide_chat_action.setEnabled(has_chat)
         self.welcome_panel.setVisible(not has_chat)
         self.chat_panel.setVisible(has_chat)
         self.persona_toggle.setEnabled(has_chat)
@@ -1178,17 +1236,22 @@ class MainWindow(QMainWindow):
             self.load_chats()
 
     def load_chats(self, *_):
+        hidden = False if self.hide_chat_action is not None else None
         selected_chat_id = self.chat_id
+        hidden_shortcut = False
         if selected_chat_id is None:
             selected_chat_id = self.initial_chat_id
             self.initial_chat_id = None
-            if selected_chat_id is not None and self.database.get_chat(selected_chat_id) is None:
-                QMessageBox.warning(
-                    self,
-                    tr("Atalho"),
-                    tr("A conversa vinculada a este atalho não existe mais."),
-                )
-                selected_chat_id = None
+            if selected_chat_id is not None:
+                chat = self.database.get_chat(selected_chat_id)
+                if chat is None:
+                    QMessageBox.warning(
+                        self, tr("Atalho"), tr("A conversa vinculada a este atalho não existe mais."),
+                    )
+                    selected_chat_id = None
+                elif hidden is False and chat["is_hidden"]:
+                    hidden_shortcut = True
+                    selected_chat_id = None
         query = self.chat_search.text().strip().casefold()
         selected_item = None
         self.chat_list.clear()
@@ -1197,13 +1260,19 @@ class MainWindow(QMainWindow):
         with QSignalBlocker(self.tag_filter):
             self.tag_filter.clear()
             self.tag_filter.addItem(tr("Todas as etiquetas"), None)
-            for row in db.execute("SELECT DISTINCT tag FROM chat_tags ORDER BY tag"):
+            for row in db.execute(
+                """
+                SELECT DISTINCT tag FROM chat_tags JOIN chats ON chats.id = chat_tags.chat_id
+                WHERE ? IS NULL OR is_hidden = ? ORDER BY tag
+                """,
+                (hidden, hidden),
+            ):
                 self.tag_filter.addItem(row[0], row[0])
             self.tag_filter.setCurrentIndex(max(0, self.tag_filter.findData(tag)))
         self.tag_filter.setVisible(self.tag_filter.count() > 1)
         tag = self.tag_filter.currentData()
         matching = {row[0] for row in db.execute("SELECT chat_id FROM chat_tags WHERE tag=?", (tag,))}
-        for chat in self.database.list_chats():
+        for chat in self.database.list_chats(hidden=hidden):
             if tag and chat["id"] not in matching:
                 continue
             if query and query not in chat["title"].casefold():
@@ -1226,6 +1295,8 @@ class MainWindow(QMainWindow):
             if selected_item.data(256) != self.chat_id:
                 self.open_chat(selected_item)
         self.update_welcome()
+        if hidden_shortcut:
+            self.status_label.setText(tr("A conversa deste atalho está em Conversas ocultas."))
 
     def toggle_chat_favorite(self, enabled: bool):
         if self.chat_id is None:
@@ -1465,9 +1536,10 @@ class MainWindow(QMainWindow):
             self.input_edit.setPlainText(self.database.get_draft(chat_id) if chat_id is not None else "")
 
     def open_chat(self, item):
-        if item is None:
-            return
-        chat_id = item.data(256)
+        if item is not None:
+            self.open_chat_id(item.data(256))
+
+    def open_chat_id(self, chat_id):
         chat = self.database.get_chat(chat_id)
         if chat is None:
             return
@@ -2302,6 +2374,50 @@ class MainWindow(QMainWindow):
             return
         self.request_response(regenerating_message_id=replacing_id)
 
+    def hide_current_chat(self):
+        if self.chat_id is None:
+            return
+        if self.chat_id == self.generating_chat_id:
+            self.status_label.setText(tr("Pare a geração antes de ocultar esta conversa."))
+            return
+        if self.pending_images:
+            self.status_label.setText(tr("Envie ou remova os anexos antes de ocultar esta conversa."))
+            return
+        self.save_current_draft()
+        self.database.set_chat_hidden(self.chat_id, True)
+        self.clear_active_chat()
+        self.status_label.setText(tr("Conversa ocultada. Você pode restaurá-la em Conversas ocultas."))
+
+    def open_hidden_chats(self):
+        dialog = ThemedDialog(self)
+        dialog.setWindowTitle(tr("Conversas ocultas"))
+        dialog.resize(380, 260)
+        layout = QVBoxLayout(dialog)
+        chats = self.database.list_chats(hidden=True)
+        buttons = QDialogButtonBox()
+        buttons.addButton(tr("Fechar"), QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.rejected.connect(dialog.reject)
+        if chats:
+            chat_list = QListWidget()
+            chat_list.setAccessibleName(tr("Conversas ocultas"))
+            for chat in chats:
+                item = QListWidgetItem(chat["title"], chat_list)
+                item.setData(Qt.ItemDataRole.UserRole, chat["id"])
+            chat_list.setCurrentRow(0)
+            layout.addWidget(chat_list)
+            restore = buttons.addButton(tr("Restaurar conversa"), QDialogButtonBox.ButtonRole.AcceptRole)
+            restore.setProperty("primaryAction", True)
+            buttons.accepted.connect(dialog.accept)
+        else:
+            layout.addWidget(QLabel(tr("Nenhuma conversa oculta.")), 1)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted and chats:
+            chat_id = chat_list.currentItem().data(Qt.ItemDataRole.UserRole)
+            self.database.set_chat_hidden(chat_id, False)
+            self.load_chats()
+            self.status_label.setText(tr("Conversa restaurada."))
+        dialog.deleteLater()
+
     def delete_chat(self):
         if self.chat_id is None:
             return
@@ -2317,6 +2433,10 @@ class MainWindow(QMainWindow):
             return
         self.draft_timer.stop()
         self.database.delete_chat(self.chat_id)
+        self.clear_active_chat()
+
+    def clear_active_chat(self):
+        self.stop_speech()
         self.chat_id = None
         self.input_edit.clear()
         self.clear_pending_images()
@@ -2325,6 +2445,10 @@ class MainWindow(QMainWindow):
         self.system_edit.clear()
         self.show_saved_thinking("")
         self.set_icon_path("")
+        self.is_favorite = False
+        self.favorite_chat_button.setChecked(False)
+        self.favorite_chat_button.setText(tr("☆ Favoritar conversa"))
+        self.refresh_continue_button()
         self.load_chats()
 
     def append_message(
@@ -2662,6 +2786,7 @@ class MainWindow(QMainWindow):
             context, reply = profile
         limits = {"context_tokens": context, "reply_tokens": reply} if light_mode or profile else None
         self.generation_vram_peak = None
+        self.pending_generation_metrics = None
         if sys.platform.startswith("linux"):
             self.sample_generation_vram()
             self.vram_sampler.start()
@@ -2809,6 +2934,10 @@ class MainWindow(QMainWindow):
         chat_id = self.generating_chat_id
         continuing = self.continuing_message_id is not None
         has_answer = bool(answer.strip())
+        if has_answer and sys.platform.startswith("linux") and self.pending_generation_metrics is not None:
+            model, latency, rate, _ = self.pending_generation_metrics
+            self.sample_generation_vram()
+            self.database.record_performance(model, latency, rate if rate >= 0 else None, self.generation_vram_peak)
         complete_answer = answer
         if chat_id is not None and (answer or thinking or continuing):
             complete_answer = self.save_response(

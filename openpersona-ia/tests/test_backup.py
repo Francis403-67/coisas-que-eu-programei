@@ -46,6 +46,9 @@ def test_backup_round_trip_preserves_chats_messages_and_attachments(tmp_path):
         thinking="Análise",
         interrupted=True,
     )
+    pinned_id = source.add_message(chat_id, "assistant", "Resposta para pesquisa")
+    source.set_pinned(chat_id, pinned_id, True)
+    source.set_pin_note(chat_id, pinned_id, "Conferir amanhã")
     wallpaper = tmp_path / "wallpaper.png"
     wallpaper.write_bytes(b"wallpaper data")
     source.save_appearance_settings(
@@ -60,6 +63,7 @@ def test_backup_round_trip_preserves_chats_messages_and_attachments(tmp_path):
         "voice_language": "en_US", "voice_id": "en_US::English",
     }
     source.save_persona_template("Persona salva", original_persona)
+    source.set_chat_hidden(chat_id, True)
 
     backup = json.loads(json.dumps(create_backup(source)))
     target = Database(tmp_path / "target.sqlite3")
@@ -73,6 +77,7 @@ def test_backup_round_trip_preserves_chats_messages_and_attachments(tmp_path):
     assert imported_chat["fast_mode"] == 1
     assert imported_chat["block_repetitive_thinking"] == 0
     assert imported_chat["is_favorite"] == 1
+    assert target.list_chats(hidden=True)[0]["id"] == imported_chat["id"]
     assert imported_chat["voice_language"] == "en_US"
     assert imported_chat["voice_id"] == "en_US::English (US)"
     assert Path(imported_chat["icon_path"]).read_bytes() == b"icon data"
@@ -83,6 +88,8 @@ def test_backup_round_trip_preserves_chats_messages_and_attachments(tmp_path):
     )
     assert imported_messages[1]["thinking"] == "Análise"
     assert imported_messages[1]["interrupted"] == 1
+    assert imported_messages[2]["pinned"] == 1
+    assert imported_messages[2]["pin_note"] == "Conferir amanhã"
     appearance = target.get_appearance_settings()
     restored_wallpaper = Path(appearance.pop("background_image"))
     assert restored_wallpaper != wallpaper

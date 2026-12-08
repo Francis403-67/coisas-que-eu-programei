@@ -37,3 +37,24 @@ def test_failed_install_keeps_previous_shortcut_and_cleans_new_environment(tmp_p
         installer["install"](tmp_path, tmp_path, log)
     assert entry.read_text(encoding="utf-8") == "Atalho anterior"
     assert list((tmp_path / "openpersona-ia" / "instalacoes").iterdir()) == []
+
+
+def test_linux_install_copies_logo_and_assigns_it_to_shortcut(tmp_path, monkeypatch):
+    source = Path(__file__).resolve().parents[1]
+    installer = runpy.run_path(str(source / "instalar-linux.py"))
+    destination = tmp_path / "Área de aplicativos"
+
+    def install_package(command, **kwargs):
+        bin_dir = Path(command[0]).parent
+        if "pip" in command:
+            bin_dir.mkdir()
+            (bin_dir / "openpersona-ia").touch()
+
+    monkeypatch.setattr(subprocess, "run", install_package)
+    with (tmp_path / "install.log").open("wb") as log:
+        launcher = installer["install"](source, destination, log)
+
+    icon = launcher.parent.parent / "openpersona-ia.png"
+    entry = destination / "applications" / "openpersona-ia.desktop"
+    assert icon.read_bytes() == (source / installer["APP_ICON"]).read_bytes()
+    assert f"Icon={icon}" in entry.read_text(encoding="utf-8").splitlines()
