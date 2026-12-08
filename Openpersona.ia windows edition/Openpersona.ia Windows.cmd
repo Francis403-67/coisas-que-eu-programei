@@ -4,6 +4,9 @@ if not defined LOCALAPPDATA goto failed
 
 set "install_root=%LOCALAPPDATA%\OPENpersona.ia\program"
 set "app=%install_root%\openpersona-ia"
+if exist "%app%\.venv\openpersona-installed" if exist "%app%\iniciar-windows.cmd" goto open
+set "OPENPERSONA_SETUP_MESSAGE=Instalar o OPENpersona.ia para esta conta? O instalador usa a internet e pode baixar Python, Ollama e o modelo Qwen 3.5 2B."
+call :confirm || exit /b 0
 if exist "%app%\iniciar-windows.cmd" goto prepare
 if exist "%app%" (
     echo The installation folder is incomplete: "%app%"
@@ -27,7 +30,27 @@ rd /s /q "%download%"
 :prepare
 call :ensure_python || goto failed
 call :ensure_ollama || goto failed
+call "%app%\iniciar-windows.cmd" --setup-only || goto failed
+set "OPENPERSONA_SETUP_MESSAGE=Instalacao concluida. Abrir o OPENpersona.ia agora?"
+call :confirm || exit /b 0
+goto run_app
+
+:open
+call :ensure_ollama || goto failed
+
+:run_app
 call "%app%\iniciar-windows.cmd" %*
+exit /b %errorlevel%
+
+:confirm
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop; if ([System.Windows.Forms.MessageBox]::Show($env:OPENPERSONA_SETUP_MESSAGE, 'OPENpersona.ia', 'YesNo', 'Question') -eq 'Yes') { exit 0 }; exit 1 } catch { exit 2 }"
+if errorlevel 2 (
+    echo %OPENPERSONA_SETUP_MESSAGE%
+    choice /C SN /N /M "[S/N] "
+    if errorlevel 2 exit /b 1
+    if errorlevel 1 exit /b 0
+    exit /b 1
+)
 exit /b %errorlevel%
 
 :ensure_python

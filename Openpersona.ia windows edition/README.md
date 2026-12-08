@@ -11,3 +11,7 @@ Se o WinGet estiver indisponível, instale [Python 3.12 x64](https://www.python.
 Use o mesmo launcher para abrir a instalação nas próximas vezes. Os arquivos do programa ficam em `%LOCALAPPDATA%\OPENpersona.ia\program\openpersona-ia`. O launcher baixa a versão da branch `main` na primeira instalação. Para preparar um executável com PyInstaller, siga o [README do projeto](../openpersona-ia/README.md).
 
 O chat usa o Ollama local. A validação do launcher em Windows nativo ainda está pendente.
+
+Na primeira abertura, o instalador pede confirmação em uma janela e mostra o progresso dos downloads no console. Ao concluir, pergunta se você quer abrir o OP.
+
+No OP, use **Ferramentas → Atualizações** para verificar releases oficiais publicadas no GitHub. Para renovar uma instalação feita pelo launcher, feche o OP, renomeie apenas a subpasta `program\openpersona-ia` como cópia de segurança e rode o launcher atualizado. As conversas ficam fora dessa subpasta, em `%LOCALAPPDATA%\OPENpersona.ia`.

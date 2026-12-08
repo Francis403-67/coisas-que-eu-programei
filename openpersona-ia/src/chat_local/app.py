@@ -433,6 +433,7 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(tr("Modo leve…"), self.open_light_mode_settings)
         if sys.platform.startswith("linux"):
             tools_menu.addAction(tr("Monitor de GPU"), self.open_gpu_monitor)
+        if sys.platform == "win32" or sys.platform.startswith("linux"):
             tools_menu.addAction(tr("Atualizações"), self.open_updates)
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Exportar backup completo"), self.export_full_backup)
