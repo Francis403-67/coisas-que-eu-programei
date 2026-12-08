@@ -132,6 +132,7 @@ def _has_repeated_thinking_loop(text: str) -> bool:
 
 class ChatWorker(QObject):
     chunk_received = Signal(str)
+    generation_metrics = Signal(str, float, float, object)
     thinking_received = Signal(str)
     retrying_without_thinking = Signal(str)
     finished = Signal(str, str)
@@ -175,14 +176,31 @@ class ChatWorker(QObject):
         thinking_length = 0
         last_thinking_check = 0
         has_answer = False
+        started = monotonic()
+        first_text = None
+        options = dict(self.token_limits)
+        if getattr(self.client, "supports_stream_metrics", False):
+            options["report_metrics"] = True
         events = self.client.stream_chat_events(
-            self.model, self.messages, self.temperature, self._cancel_event, think=think, **self.token_limits,
+            self.model, self.messages, self.temperature, self._cancel_event, think=think, **options,
         )
         with closing(events):
             for event_type, chunk in events:
                 if self._cancel_event.is_set():
                     return None
+                if event_type == "metrics":
+                    metrics = json.loads(chunk)
+                    tokens, duration = metrics["tokens"], metrics["duration"]
+                    if first_text is not None:
+                        rate = tokens * 1e9 / duration if (
+                            isinstance(tokens, int) and isinstance(duration, int) and duration > 0
+                        ) else -1
+                        self.generation_metrics.emit(self.model, first_text, rate, metrics)
+                    continue
                 if event_type == "content":
+                    if first_text is None and chunk.strip():
+                        first_text = monotonic() - started
+                        self.generation_metrics.emit(self.model, first_text, -1, None)
                     answer.append(chunk)
                     has_answer = has_answer or bool(chunk.strip())
                     self.chunk_received.emit(chunk)
@@ -402,6 +420,10 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(tr("Comparar modelos"), lambda: self.open_model_activity(False))
         tools_menu.addAction(tr("Modo de estudo"), lambda: self.open_model_activity(True))
         tools_menu.addAction(tr("Biblioteca de prompts"), self.open_prompt_library)
+        tools_menu.addAction(tr("Projetos"), self.open_projects)
+        tools_menu.addAction(tr("Perfil do modelo"), self.edit_model_profile)
+        tools_menu.addAction(tr("Resumir conversa"), self.summarize_conversation)
+        tools_menu.addAction(tr("Memória da persona"), self.edit_persona_memory)
         tools_menu.addAction(tr("Etiquetas da conversa"), self.edit_tags)
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Salvar persona"), self.save_persona)
@@ -409,6 +431,9 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(tr("Idioma da interface"), self.choose_interface_language)
         tools_menu.addAction(tr("Configurar voz"), self.open_voice_settings)
         tools_menu.addAction(tr("Modo leve…"), self.open_light_mode_settings)
+        if sys.platform.startswith("linux"):
+            tools_menu.addAction(tr("Monitor de GPU"), self.open_gpu_monitor)
+            tools_menu.addAction(tr("Atualizações"), self.open_updates)
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Exportar backup completo"), self.export_full_backup)
         tools_menu.addAction(tr("Importar backup"), self.import_full_backup)
@@ -532,6 +557,10 @@ class MainWindow(QMainWindow):
         self.attachment_preview = AttachmentPreview()
         self.attachment_preview.remove_requested.connect(self.remove_pending_image)
         attachment_row.addWidget(attach_button)
+        attach_text = QPushButton(tr("Anexar texto"))
+        attach_text.clicked.connect(self.attach_text)
+        attachment_row.addWidget(attach_text)
+        self.simple_mode_hidden_widgets.append(attach_text)
         attachment_row.addWidget(clear_attachments_button)
         attachment_row.addWidget(self.attachment_label, 1)
         self.send_button = QPushButton(tr("Enviar"))
@@ -607,8 +636,44 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.games_tab, tr("Jogos"))
         self.apply_appearance()
         self.apply_simple_mode()
+        self.vram_sampler = QTimer(self)
+        self.vram_sampler.setInterval(500)
+        self.vram_sampler.timeout.connect(self.sample_generation_vram)
         self.load_models()
         self.load_chats()
+
+    def sample_generation_vram(self):
+        from chat_local.gpu_monitor import read_metric
+
+        readings = [read_metric(path.parent, path.name) for path in Path("/sys/class/drm").glob(
+            "card[0-9]*/device/mem_info_vram_used"
+        ) if path.parents[1].name[4:].isdigit()]
+        measured = [value for value in readings if value is not None]
+        if measured:
+            self.generation_vram_peak = max(self.generation_vram_peak or 0, sum(measured))
+
+    def record_generation_metrics(self, model, latency, rate, counts):
+        self.latest_generation_metrics = (model, latency, rate, counts)
+
+    def open_updates(self):
+        from chat_local.updates import UpdateDialog
+
+        dialog = UpdateDialog(self)
+        try:
+            dialog.check_updates()
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_gpu_monitor(self):
+        from chat_local.gpu_monitor import GpuMonitor
+
+        monitor = self.findChild(GpuMonitor)
+        if monitor is None:
+            monitor = GpuMonitor(self)
+        monitor.show()
+        monitor.raise_()
+        monitor.activateWindow()
 
     def open_light_mode_settings(self):
         enabled, context, reply = self.database.get_light_mode()
@@ -949,6 +1014,92 @@ class MainWindow(QMainWindow):
         finally:
             dialog.deleteLater()
 
+    def attach_text(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr("Anexar texto"), "", "TXT / Markdown (*.txt *.md *.markdown)")
+        if not path:
+            return
+        try:
+            with Path(path).open("rb") as file:
+                data = file.read(65537)
+            if len(data) > 65536 or b"\0" in data:
+                raise ValueError
+            text = data.decode("utf-8-sig")
+        except (OSError, ValueError):
+            QMessageBox.warning(self, tr("Anexar texto"), tr("Escolha um arquivo UTF-8 de até 64 KiB."))
+            return
+        preview, ok = QInputDialog.getMultiLineText(self, tr("Anexar texto"), Path(path).name, text)
+        if ok and preview.strip():
+            self.insert_dashboard_prompt(f"{Path(path).name}\n\n{preview}")
+
+    def summarize_conversation(self):
+        if self.chat_id is None:
+            return
+        text = "\n\n".join(f"{row['role']}: {row['content']}" for row in self.database.list_messages(self.chat_id))
+        if not text.strip():
+            return
+        dialog = ModelActivity(self, source=text, summary=True)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.summary_text:
+                self.insert_dashboard_prompt(dialog.summary_text)
+        finally:
+            dialog.deleteLater()
+
+    def model_profile(self, model):
+        row = self.database.connection.execute(
+            "SELECT value FROM settings WHERE key = ?", ("model_profile:" + model,),
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def edit_model_profile(self):
+        model = self.model_combo.currentText()
+        if not model:
+            return
+        options = [tr(label) for label in ("Usar Modo leve global", "Respostas rápidas", "Conversas longas")]
+        profiles = [None, (2048, 256), (8192, 1024)]
+        profile = self.model_profile(model)
+        selected, ok = QInputDialog.getItem(
+            self, tr("Perfil do modelo"), model, options,
+            profiles.index(tuple(profile) if profile else None), False,
+        )
+        if ok:
+            value = profiles[options.index(selected)]
+            with self.database.connection as db:
+                db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)",
+                           ("model_profile:" + model, json.dumps(value)))
+
+    def open_projects(self):
+        from chat_local.projects import ProjectsDialog
+
+        dialog = ProjectsDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def edit_persona_memory(self):
+        templates = self.database.list_persona_templates()
+        if not templates:
+            QMessageBox.information(self, tr("Memória da persona"), tr("Salve uma persona na biblioteca primeiro."))
+            return
+        labels = [f"{entry['name']} · {entry['id']}" for entry in templates]
+        choice, ok = QInputDialog.getItem(self, tr("Memória da persona"), tr("Persona"), labels, 0, False)
+        if not ok:
+            return
+        persona = templates[labels.index(choice)]["id"]
+        db = self.database.connection
+        current = db.execute("SELECT body FROM persona_memory WHERE persona_id = ?", (persona,)).fetchone()
+        body, ok = QInputDialog.getMultiLineText(
+            self, tr("Memória da persona"),
+            tr("Escreva o que lembrar em conversas iniciadas com esta persona. Apague o texto para limpar."),
+            current["body"] if current else "",
+        )
+        if ok:
+            with db:
+                if body.strip():
+                    db.execute("INSERT OR REPLACE INTO persona_memory VALUES (?, ?)", (persona, body.strip()))
+                else:
+                    db.execute("DELETE FROM persona_memory WHERE persona_id = ?", (persona,))
+
     def edit_persona_prompt(self):
         prompt = edit_persona(self, self.system_edit.toPlainText())
         if prompt is not None:
@@ -1171,7 +1322,12 @@ class MainWindow(QMainWindow):
             models = self.open_model_manager(preferred_model=model)
             if models is None or model not in models:
                 return
+        previous_chat = getattr(self, "chat_id", None)
         self.create_chat(template["name"], **template["settings"])
+        if "id" in template and self.chat_id is not None and self.chat_id != previous_chat:
+            db = self.database.connection
+            with db:
+                db.execute("INSERT INTO chat_personas VALUES (?, ?)", (self.chat_id, template["id"]))
 
     def create_chat(
         self,
@@ -2203,6 +2359,8 @@ class MainWindow(QMainWindow):
             self.messages_edit.append(
                 f"<i>[Imagem anexada: {html.escape(attachment_display_name(path))}]</i>"
             )
+        if role == "user" and message_id is not None:
+            self.append_message_actions([("edit-question", tr("Editar e reenviar"))], message_id)
         if role == "assistant" and message_id is not None:
             actions = []
             if content:
@@ -2278,6 +2436,14 @@ class MainWindow(QMainWindow):
             return
         messages = self.database.list_messages(self.chat_id)
         message = next((row for row in messages if str(row["id"]) == message_id), None)
+        if message is not None and message["role"] == "user" and action == "edit-question":
+            if self.worker_thread is None:
+                question, ok = QInputDialog.getMultiLineText(
+                    self, tr("Editar e reenviar"), tr("Mensagem"), message["content"],
+                )
+                if ok and question.strip() and self.branch_from_response(message["id"], edited_question=question.strip()):
+                    self.request_response()
+            return
         if message is None or message["role"] != "assistant":
             return
         if action == "follow-up":
@@ -2358,7 +2524,7 @@ class MainWindow(QMainWindow):
             QApplication.clipboard().setText(self.code_from_markdown(document))
             self.status_label.setText(tr("Código copiado."))
 
-    def branch_from_response(self, message_id: int):
+    def branch_from_response(self, message_id: int, *, edited_question=None):
         if self.chat_id is None:
             return
         if self.worker_thread is not None:
@@ -2373,7 +2539,7 @@ class MainWindow(QMainWindow):
             return
         title = tr("Ramificação de: {title}").format(title=source["title"])
         try:
-            branch_id = self.database.branch_chat(source["id"], message_id, title)
+            branch_id = self.database.branch_chat(source["id"], message_id, title, edited_question=edited_question)
         except sqlite3.Error:
             self.status_label.setText(tr("Não foi possível criar a ramificação."))
             return
@@ -2387,6 +2553,7 @@ class MainWindow(QMainWindow):
         if source["model"] in self.installed_models:
             self.status_label.setText(tr("Ramificação criada."))
         self.input_edit.setFocus()
+        return True
 
     def send_message(self):
         if self.chat_id is None:
@@ -2440,6 +2607,12 @@ class MainWindow(QMainWindow):
         system_prompt = DEFAULT_RESPONSE_INSTRUCTION
         if persona_prompt:
             system_prompt += f"\n\nInstruções da persona:\n{persona_prompt}"
+        memory = self.database.connection.execute(
+            "SELECT body FROM persona_memory JOIN chat_personas USING(persona_id) WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchone()
+        if memory:
+            system_prompt += "\n\nMemória fornecida pelo usuário para esta persona:\n" + memory["body"]
         messages.append({"role": "system", "content": system_prompt})
         try:
             stored_messages = self.database.list_messages(chat_id)
@@ -2483,7 +2656,14 @@ class MainWindow(QMainWindow):
         self.continuing_message_id = continuing_message_id
         self.regenerating_message_id = regenerating_message_id
         light_mode, context, reply = self.database.get_light_mode()
-        limits = {"context_tokens": context, "reply_tokens": reply} if light_mode else None
+        profile = self.model_profile(model)
+        if profile:
+            context, reply = profile
+        limits = {"context_tokens": context, "reply_tokens": reply} if light_mode or profile else None
+        self.generation_vram_peak = None
+        if sys.platform.startswith("linux"):
+            self.sample_generation_vram()
+            self.vram_sampler.start()
         self.worker_thread = QThread()
         self.worker = ChatWorker(
             self.ollama,
@@ -2498,6 +2678,7 @@ class MainWindow(QMainWindow):
         self.worker_thread.finished.connect(self.worker.deleteLater)
         self.worker_thread.started.connect(self.worker.run)
         self.worker.chunk_received.connect(self.receive_chunk)
+        self.worker.generation_metrics.connect(self.record_generation_metrics)
         self.worker.thinking_received.connect(self.receive_thinking)
         self.worker.retrying_without_thinking.connect(self.show_thinking_retry)
         self.worker.finished.connect(self.finish_response)
@@ -2693,6 +2874,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, tr("Erro"), message)
 
     def cleanup_worker(self):
+        self.vram_sampler.stop()
         if self.worker_thread is not None:
             self.worker_thread.quit()
             self.worker_thread.wait()

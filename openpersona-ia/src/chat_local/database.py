@@ -163,6 +163,25 @@ class Database:
             self.connection.execute(
                 "ALTER TABLE messages ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0"
             )
+        self.connection.executescript("""
+            CREATE TABLE IF NOT EXISTS persona_memory (
+                persona_id INTEGER PRIMARY KEY REFERENCES persona_templates(id) ON DELETE CASCADE,
+                body TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS chat_personas (
+                chat_id INTEGER PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                persona_id INTEGER NOT NULL REFERENCES persona_templates(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+        """)
+        for kind, source in (("chats", "chats"), ("personas", "persona_templates"), ("prompts", "saved_prompts")):
+            self.connection.execute(f"""
+                CREATE TABLE IF NOT EXISTS project_{kind} (
+                    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    item_id INTEGER NOT NULL REFERENCES {source}(id) ON DELETE CASCADE,
+                    PRIMARY KEY (project_id, item_id)
+                )
+            """)
         self.connection.commit()
 
     def get_appearance_settings(self) -> dict[str, str]:
@@ -388,7 +407,7 @@ class Database:
         self.connection.commit()
         return int(cursor.lastrowid)
 
-    def branch_chat(self, chat_id: int, through_message_id: int, title: str) -> int | None:
+    def branch_chat(self, chat_id: int, through_message_id: int, title: str, *, edited_question=None) -> int | None:
         with self.connection:
             cursor = self.connection.execute(
                 """
@@ -400,10 +419,10 @@ class Database:
                        block_repetitive_thinking, voice_language, voice_id
                 FROM chats WHERE id = ? AND EXISTS (
                     SELECT 1 FROM messages WHERE chat_id = chats.id AND id = ?
-                        AND role = 'assistant' AND interrupted = 0 AND trim(content) <> ''
+                        AND role = ? AND interrupted = 0 AND (role = 'user' OR trim(content) <> '')
                 )
                 """,
-                (title, chat_id, through_message_id),
+                (title, chat_id, through_message_id, "assistant" if edited_question is None else "user"),
             )
             if cursor.rowcount != 1:
                 return None
@@ -413,10 +432,15 @@ class Database:
                 INSERT INTO messages (
                     chat_id, role, content, image_paths, thinking, interrupted, created_at
                 )
-                SELECT ?, role, content, image_paths, thinking, interrupted, created_at
+                SELECT ?, role, CASE WHEN id = ? AND ? IS NOT NULL THEN ? ELSE content END,
+                       image_paths, thinking, interrupted, created_at
                 FROM messages WHERE chat_id = ? AND id <= ? ORDER BY id
                 """,
-                (branch_id, chat_id, through_message_id),
+                (branch_id, through_message_id, edited_question, edited_question, chat_id, through_message_id),
+            )
+            self.connection.execute(
+                "INSERT INTO chat_personas SELECT ?, persona_id FROM chat_personas WHERE chat_id = ?",
+                (branch_id, chat_id),
             )
         return branch_id
 

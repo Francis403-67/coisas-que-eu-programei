@@ -21,6 +21,20 @@ Windows 上で `build-windows.cmd` を実行すると、`dist\OPENpersona.ia\OPE
 
 ## インストール · Linux
 
+### グラフィカルインストーラー
+
+GitHubからリポジトリのZIPをダウンロードして展開し、`openpersona-ia` フォルダーを開きます。Python 3.10以降（`venv` を含む）とZenityまたはKDialogを用意し、次のコマンドを実行します。
+
+```bash
+python3 instalar-linux.py
+```
+
+インストーラーはユーザー用の仮想環境を作成し、アプリメニューに **OPENpersona.ia** を追加します。Ollamaは別途インストールして起動してください。更新時は新しく展開したフォルダーのインストーラーを実行します。成功後にショートカットが切り替わり、以前の環境は `$XDG_DATA_HOME`（通常は `~/.local/share`）内の `openpersona-ia/instalacoes` に残ります。
+
+**ツール → アップデート** では、`openpersona-v0.2.0` など `openpersona-vX.Y.Z` のタグが付いた正式リリースを確認できます。**mainブランチの変更を見る** でコミット履歴を開きます。
+
+### ターミナルからのインストール
+
 ```bash
 git clone https://github.com/Francis403-67/coisas-que-eu-programei.git
 cd coisas-que-eu-programei/openpersona-ia

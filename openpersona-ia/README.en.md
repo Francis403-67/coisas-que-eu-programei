@@ -21,6 +21,20 @@ Speech uses voices installed in Windows. Add voice packs in **Settings → Time 
 
 ## Installation · Linux
 
+### Graphical installer
+
+Download and extract the repository ZIP from GitHub. Open the `openpersona-ia` folder, install Python 3.10+ with `venv` and either Zenity or KDialog, then run:
+
+```bash
+python3 instalar-linux.py
+```
+
+The installer creates an isolated environment for your account and adds **OPENpersona.ia** to the app menu. Install and start Ollama separately. To reinstall from newer sources, run the installer from the newly extracted folder. It replaces the shortcut after a successful installation and keeps previous installations under `openpersona-ia/instalacoes` in `$XDG_DATA_HOME` (usually `~/.local/share`).
+
+Open **Tools → Updates** to check GitHub for stable releases tagged `openpersona-vX.Y.Z`, such as `openpersona-v0.2.0`. **View changes on main** opens the commit history.
+
+### Terminal installation
+
 ```bash
 git clone https://github.com/Francis403-67/coisas-que-eu-programei.git
 cd coisas-que-eu-programei/openpersona-ia

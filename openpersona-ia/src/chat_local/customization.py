@@ -91,3 +91,19 @@ def edit_dashboard(parent, entries):
         QSettings("OPENpersona", "OPENpersona.ia").setValue("dashboard", json.dumps(order))
         return True
     return False
+
+
+def show_clue_notebook(parent, entries):
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(tr("Caderno de pistas"))
+    dialog.resize(420, 250)
+    layout = QVBoxLayout(dialog)
+    text = QTextEdit()
+    text.setReadOnly(True)
+    text.setPlainText("\n\n".join(entries) or tr("Nenhuma pista guardada."))
+    layout.addWidget(text)
+    close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    close.rejected.connect(dialog.reject)
+    layout.addWidget(close)
+    dialog.exec()
+    dialog.deleteLater()

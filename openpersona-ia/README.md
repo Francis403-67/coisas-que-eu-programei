@@ -22,6 +22,22 @@ A leitura usa as vozes locais instaladas no Windows. Adicione os pacotes de voz 
 
 ## Instalação · Linux
 
+### Instalador gráfico
+
+Baixe o ZIP do repositório no GitHub, extraia-o e abra a pasta `openpersona-ia`. Com Python 3.10+ (incluindo `venv`) e Zenity ou KDialog instalados, execute:
+
+```bash
+python3 instalar-linux.py
+```
+
+No Ubuntu e no Debian, o suporte a ambientes virtuais do Python vem no pacote `python3-venv`.
+
+O instalador baixa as dependências, prepara um ambiente isolado para sua conta e cria o atalho **OPENpersona.ia** no menu de aplicativos. Instale e inicie o Ollama separadamente. Para reinstalar a partir de uma versão mais nova, execute o instalador da nova pasta extraída. Ele troca o atalho depois que a instalação termina e conserva as instalações anteriores em `openpersona-ia/instalacoes`, dentro de `$XDG_DATA_HOME` (normalmente `~/.local/share`).
+
+Em **Ferramentas → Atualizações**, consulte as releases oficiais no GitHub e abra a página da versão publicada. O verificador reconhece releases estáveis do app com tags no formato `openpersona-vX.Y.Z`, como `openpersona-v0.2.0`. Use **Ver mudanças na main** para consultar commits.
+
+### Instalação pelo terminal
+
 ```bash
 git clone https://github.com/Francis403-67/coisas-que-eu-programei.git
 cd coisas-que-eu-programei/openpersona-ia
@@ -127,6 +143,14 @@ este aplicativo não usa uma API remota.
 ```json
 {"version": 1, "name": "Revisar texto", "prompt": "Ajude-me a revisar o texto a seguir."}
 ```
+
+## Ferramentas e desafios no Linux
+
+- **Monitor de GPU** mostra o tempo até o primeiro texto da geração e, ao receber as métricas finais do Ollama, a velocidade em tokens por segundo.
+- **Memória da persona** permite editar ou apagar o texto usado nas conversas criadas a partir de uma persona salva.
+- **Projetos** agrupa conversas, personas e prompts existentes. Marque os itens do projeto e dê dois cliques para abrir.
+- **Comparar modelos → Comparação às cegas** embaralha as respostas. Escolha A ou B para revelar os modelos.
+- Na **Estação em Dupla**, o **Modo detetive** pede a cor da porta do setor anterior a partir do segundo setor. No **Museu**, ative o **Modo desafio** e inicie uma nova partida para indicar qual pista da testemunha sustenta o palpite da sala.
 
 ## Uso responsável
 

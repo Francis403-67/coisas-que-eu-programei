@@ -11,6 +11,8 @@ class OllamaError(RuntimeError):
 
 
 class OllamaClient:
+    supports_stream_metrics = True
+
     def __init__(self, base_url: str = "http://127.0.0.1:11434"):
         self.base_url = base_url.rstrip("/")
         self._response_lock = Lock()
@@ -142,6 +144,7 @@ class OllamaClient:
         timeout: float = 300,
         context_tokens: int | None = None,
         reply_tokens: int | None = None,
+        report_metrics: bool = False,
     ) -> Generator[tuple[str, str], None, None]:
         if cancel_event is not None and cancel_event.is_set():
             return
@@ -182,6 +185,12 @@ class OllamaClient:
                     if content:
                         yield "content", content
                     if chunk.get("done") is True:
+                        if report_metrics:
+                            yield "metrics", json.dumps({
+                                "tokens": chunk.get("eval_count"),
+                                "prompt_tokens": chunk.get("prompt_eval_count"),
+                                "duration": chunk.get("eval_duration"),
+                            })
                         return
                 if cancel_event is None or not cancel_event.is_set():
                     raise OllamaError("A conexão com o Ollama foi encerrada antes do fim da resposta.")

@@ -4,7 +4,7 @@ from random import sample
 
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
@@ -83,6 +83,14 @@ class MuseumDialog(QDialog):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         layout.addWidget(self.log)
+        note = QPushButton(tr("Guardar última pista"))
+        note.clicked.connect(self.save_clue)
+        notebook = QPushButton(tr("Caderno de pistas"))
+        notebook.clicked.connect(self.show_notebook)
+        notes = QHBoxLayout()
+        notes.addWidget(note)
+        notes.addWidget(notebook)
+        layout.addLayout(notes)
         self.count = QLabel()
         layout.addWidget(self.count)
         row = QHBoxLayout()
@@ -92,7 +100,7 @@ class MuseumDialog(QDialog):
         row.addWidget(self.question)
         row.addWidget(self.ask)
         layout.addLayout(row)
-        form = QFormLayout()
+        form = self.guess_form = QFormLayout()
         self.item = QComboBox()
         self.room = QComboBox()
         form.addRow(tr("Objeto"), self.item)
@@ -101,6 +109,14 @@ class MuseumDialog(QDialog):
             "Limite de perguntas · Fácil 7, Normal 5, Difícil 3."
         )
         form.addRow(tr("Dificuldade"), self.difficulty_combo)
+        self.challenge = QCheckBox(tr("Modo desafio"))
+        self.challenge.setToolTip(tr("Comece uma nova partida para aplicar o modo desafio."))
+        form.addRow(self.challenge)
+        self.evidence = QComboBox()
+        self.evidence.setAccessibleName(tr("Pista que indica a sala"))
+        self.evidence.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.evidence.setMinimumContentsLength(18)
+        form.addRow(tr("Pista que indica a sala"), self.evidence)
         layout.addLayout(form)
         self.guess = QPushButton(tr("Dar palpite"))
         layout.addWidget(self.guess)
@@ -119,12 +135,20 @@ class MuseumDialog(QDialog):
         self.start()
         self.item.currentIndexChanged.connect(self.refresh)
         self.room.currentIndexChanged.connect(self.refresh)
+        self.evidence.currentIndexChanged.connect(self.refresh)
 
     def start(self):
         self.case = CASES[self.cases.currentIndex()]
         self.question_limit = QUESTION_LIMITS[self.difficulty_combo.currentData()]
-        self.history = []
+        self.challenge_active = self.challenge.isChecked()
         self.finished_case = False
+        self.history = []
+        self.notebook = []
+        self.last_clue = ""
+        self.evidence.clear()
+        self.evidence.addItem(tr("Escolha uma opção"), None)
+        self.guess_form.setRowVisible(self.evidence, self.challenge_active)
+
         self.question.clear()
         self.status.clear()
         self.log.setPlainText(tr("Testemunha · Eu estava no museu quando a peça sumiu. O que quer saber?"))
@@ -148,11 +172,16 @@ class MuseumDialog(QDialog):
         self.cases.setEnabled(idle and (not self.history or self.finished_case))
         self.restart.setEnabled(idle)
         self.difficulty_combo.setEnabled(idle)
+        self.challenge.setEnabled(idle)
+        self.evidence.setEnabled(playing)
         self.question.setEnabled(playing and remaining > 0)
         self.ask.setEnabled(self.question.isEnabled() and bool(self.question.text().strip()))
         self.item.setEnabled(playing)
         self.room.setEnabled(playing)
-        self.guess.setEnabled(playing and all(box.currentIndex() >= 0 for box in (self.item, self.room)))
+        has_evidence = not self.challenge_active or self.evidence.currentData() is not None
+        self.guess.setEnabled(playing and has_evidence and all(
+            box.currentIndex() >= 0 for box in (self.item, self.room)
+        ))
 
     def submit(self):
         if not self.ask.isEnabled():
@@ -186,6 +215,9 @@ class MuseumDialog(QDialog):
             elif self.case == CASES[0] and re.search(r"\b(som|música|ouviu|sound|music|hear)\b|音|聞", topic):
                 clue_index = 2
             reply = clues[clue_index]
+            self.last_clue = reply if clue_index else ""
+            if self.challenge_active and clue_index and self.evidence.findData(clue_index) < 0:
+                self.evidence.addItem(reply, clue_index)
             question = {"role": "user", "content": self.question.text().strip()}
             self.history.extend([question, {"role": "assistant", "content": reply}])
             self.log.appendPlainText(f"\n{tr('Você')} · {question['content']}\n{tr('Testemunha')} · {reply}")
@@ -197,11 +229,23 @@ class MuseumDialog(QDialog):
         self.refresh()
         self.question.setFocus()
 
+    def save_clue(self):
+        if self.last_clue and self.last_clue not in self.notebook:
+            self.notebook.append(self.last_clue)
+            self.status.setText(tr("Pista guardada."))
+
+    def show_notebook(self):
+        from chat_local.customization import show_clue_notebook
+
+        show_clue_notebook(self, self.notebook)
+
     def solve(self):
         if not self.guess.isEnabled():
             return
         self.finished_case = True
         won = (self.item.currentData(), self.room.currentData()) == (self.case.item, self.case.room)
+        if self.challenge_active:
+            won = won and self.evidence.currentData() == len(observations(self.case))
         result = tr("Caso resolvido!") if won else tr("O palpite estava incorreto.")
         self.log.appendPlainText(
             f"\n{result}\n{tr(self.case.item)} · {tr(self.case.room)}\n{tr(self.case.clues)}"

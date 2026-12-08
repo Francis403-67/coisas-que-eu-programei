@@ -87,6 +87,63 @@ Importar tema|Import theme|テーマを読み込む
 Exportar tema|Export theme|テーマを書き出す
 Não foi possível ler o arquivo de tema.|Could not read the theme file.|テーマファイルを読み込めませんでした。
 Não foi possível salvar o arquivo de tema.|Could not save the theme file.|テーマファイルを保存できませんでした。
+Monitor de GPU|GPU monitor|GPUモニター
+Últimos 60 segundos|Last 60 seconds|直近60秒
+Contexto do Ollama indisponível.|Ollama context unavailable.|Ollamaのコンテキストを取得できません。
+{model} · Contexto carregado: {capacity} tokens|{model} · Loaded context: {capacity} tokens|{model} · 読み込み済みコンテキスト: {capacity} トークン
+Nenhum contexto informado pelo Ollama.|Ollama reported no context.|Ollamaからコンテキスト情報がありません。
+{model} · Última geração: {prompt} tokens de entrada + {generated} gerados|{model} · Last generation: {prompt} input tokens + {generated} generated|{model} · 前回の生成: 入力 {prompt} トークン + 生成 {generated} トークン
+Atividade da GPU|GPU activity|GPU使用率
+Uso total da placa, incluindo outros aplicativos.|Total GPU usage, including other applications.|ほかのアプリを含むGPU全体の使用状況です。
+O driver não disponibilizou métricas da GPU.|The driver did not expose GPU metrics.|ドライバーがGPUの測定値を公開していません。
+Projetos|Projects|プロジェクト
+Novo projeto|New project|新しいプロジェクト
+Conversas|Chats|会話
+Personas|Personas|ペルソナ
+Prompts|Prompts|プロンプト
+Memória da persona|Persona memory|ペルソナの記憶
+Salve uma persona na biblioteca primeiro.|Save a persona in the library first.|先にペルソナをライブラリに保存してください。
+Escreva o que lembrar em conversas iniciadas com esta persona. Apague o texto para limpar.|Write what to remember in chats started with this persona. Clear the text to erase it.|このペルソナで始めた会話で覚えておく内容を入力してください。消去するには空欄にします。
+{model} · Primeiro texto em {seconds} s|{model} · First text in {seconds} s|{model} · 最初のテキストまで {seconds} 秒
+Gere uma resposta para medir a velocidade.|Generate a reply to measure speed.|回答を生成すると速度が表示されます。
+Comparação às cegas|Blind comparison|ブラインド比較
+Escolher resposta {letter}|Choose answer {letter}|回答 {letter} を選ぶ
+Escolhida: {letter}|Chosen: {letter}|選択した回答: {letter}
+Cor da porta do setor anterior|Door color from the previous sector|前の区画の扉の色
+Confirme a cor da porta do setor anterior antes de escolher.|Confirm the previous sector’s door color before choosing.|選ぶ前に前の区画の扉の色を確認してください。
+Porta aberta no setor {sector} · {color}|Door opened in {sector} · {color}|「{sector}」で開けた扉 · {color}
+Modo desafio|Challenge mode|チャレンジモード
+Comece uma nova partida para aplicar o modo desafio.|Start a new game to apply challenge mode.|新しいゲームを開始するとチャレンジモードが適用されます。
+Pista que indica a sala|Clue that points to the room|部屋を示す手がかり
+Marque os itens do projeto. Dê dois cliques para abrir.|Check items to add them to the project. Double-click to open.|チェックするとプロジェクトに追加されます。ダブルクリックで開きます。
+Perfil do modelo|Model profile|モデルプロファイル
+Usar Modo leve global|Use global Light mode|全体の軽量モードを使う
+Respostas rápidas|Quick replies|短い回答
+Conversas longas|Long conversations|長い会話
+Resumir conversa|Summarize conversation|会話を要約する
+Gerar resumo|Generate summary|要約を生成
+Inserir resumo no rascunho|Insert summary into draft|下書きに要約を入れる
+Anexar texto|Attach text|テキストを添付
+Escolha um arquivo UTF-8 de até 64 KiB.|Choose a UTF-8 file up to 64 KiB.|64 KiB以下のUTF-8ファイルを選んでください。
+Editar e reenviar|Edit and resend|編集して再送
+Buscar mensagens e prompts do projeto|Search project messages and prompts|プロジェクト内のメッセージとプロンプトを検索
+Pico de VRAM durante a geração: {amount} GiB|Peak VRAM during generation: {amount} GiB|生成中の最大VRAM使用量: {amount} GiB
+Caderno de pistas|Clue notebook|手がかりノート
+Guardar última pista|Save latest clue|最後の手がかりを保存
+Pista guardada.|Clue saved.|手がかりを保存しました。
+Nenhuma pista guardada.|No saved clues.|保存された手がかりはありません。
+Atualizações|Updates|アップデート
+Versão instalada · {version}|Installed version · {version}|インストール済みバージョン · {version}
+Verifique se há uma versão oficial no GitHub.|Check GitHub for an official release.|GitHubに正式リリースがあるか確認します。
+Verificar agora|Check now|今すぐ確認
+Abrir versão no GitHub|Open release on GitHub|GitHubでリリースを開く
+Ver mudanças na main|View changes on main|mainブランチの変更を見る
+Consultando o GitHub…|Checking GitHub…|GitHubを確認しています…
+Não foi possível consultar o GitHub. Tente novamente.|Could not check GitHub. Try again.|GitHubに接続できませんでした。もう一度お試しください。
+Ainda não há versões oficiais publicadas para o OPENpersona.ia.|No official OPENpersona.ia releases have been published yet.|OPENpersona.iaの正式リリースはまだ公開されていません。
+Versão publicada · {version}|Published version · {version}|公開済みバージョン · {version}
+Nova versão disponível · {version}|New version available · {version}|新しいバージョンがあります · {version}
+Você já tem a versão mais recente. Versão publicada · {version}|You already have the latest version. Published version · {version}|最新版を使用しています。公開済みバージョン · {version}
 Idioma da interface|Interface language|表示言語
 O novo idioma será aplicado ao reabrir o aplicativo.|The new language will apply when you reopen the app.|アプリを再起動すると新しい言語が適用されます。
 Buscar conversas...|Search chats…|チャットを検索…

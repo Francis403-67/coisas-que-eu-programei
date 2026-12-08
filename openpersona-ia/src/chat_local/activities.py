@@ -1,10 +1,11 @@
 import json
 import re
+from random import shuffle
 
-from PySide6.QtCore import QByteArray, QSignalBlocker, QUrl
+from PySide6.QtCore import QByteArray, QSignalBlocker, Qt, QUrl
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -13,13 +14,18 @@ from chat_local.i18n import tr
 
 
 class ModelActivity(ThemedDialog):
-    def __init__(self, parent, study=False, *, source=""):
+    def __init__(self, parent, study=False, *, source="", summary=False):
         super().__init__(parent)
         self.study = study
+        self.summary = summary
+        self.summary_text = ""
         self.network = QNetworkAccessManager(self)
         self.reply = None
         self.cards = []
-        self.setWindowTitle(tr("Modo de estudo" if study else "Comparar modelos"))
+        self.comparison_order = []
+        self.comparison_votes = []
+        self.valid_answers = set()
+        self.setWindowTitle(tr("Resumir conversa" if summary else "Modo de estudo" if study else "Comparar modelos"))
         self.resize(680, 460)
         layout = QVBoxLayout(self)
         self.source = QPlainTextEdit()
@@ -32,7 +38,7 @@ class ModelActivity(ThemedDialog):
         self.outputs = []
         panels = QHBoxLayout()
         layout.addLayout(panels)
-        for index in range(1 if study else 2):
+        for index in range(1 if study or summary else 2):
             model = QComboBox()
             model.addItems(parent.installed_models)
             model.setCurrentIndex(min(index, model.count() - 1))
@@ -42,19 +48,36 @@ class ModelActivity(ThemedDialog):
             output.setReadOnly(True)
             panels.addWidget(output)
             self.outputs.append(output)
+        if not study and not summary:
+            self.blind = QCheckBox(tr("Comparação às cegas"))
+            layout.addWidget(self.blind)
+            votes = QHBoxLayout()
+            for index, letter in enumerate(("A", "B")):
+                vote = QPushButton(tr("Escolher resposta {letter}").format(letter=letter))
+                vote.clicked.connect(lambda checked=False, choice=index: self.vote(choice))
+                votes.addWidget(vote)
+                vote.hide()
+                self.comparison_votes.append(vote)
+            layout.addLayout(votes)
         self.answer = QLineEdit()
         self.answer.setPlaceholderText(tr("Sua resposta"))
         layout.addWidget(self.answer)
         self.answer.setVisible(study)
         self.answer.setEnabled(False)
         self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         controls = QHBoxLayout()
         layout.addLayout(controls)
-        self.start = QPushButton(tr("Gerar quiz" if study else "Comparar"))
+        self.start = QPushButton(tr("Gerar resumo" if summary else "Gerar quiz" if study else "Comparar"))
         self.start.setProperty("primaryAction", True)
         controls.addWidget(self.start)
         self.start.clicked.connect(self.begin)
+        if summary:
+            self.use_summary = QPushButton(tr("Inserir resumo no rascunho"))
+            self.use_summary.setEnabled(False)
+            self.use_summary.clicked.connect(self.accept_summary)
+            controls.addWidget(self.use_summary)
         if study:
             self.review = QPushButton()
             controls.addWidget(self.review)
@@ -90,7 +113,7 @@ class ModelActivity(ThemedDialog):
         if not text or any(not m.currentText() for m in self.models):
             self.status.setText(tr("Escolha um modelo e insira o texto."))
             return
-        if not self.study and self.models[0].currentText() == self.models[1].currentText():
+        if not self.study and not self.summary and self.models[0].currentText() == self.models[1].currentText():
             self.status.setText(tr("Escolha dois modelos diferentes."))
             return
         self.cards.clear()
@@ -104,15 +127,36 @@ class ModelActivity(ThemedDialog):
         self.start.setEnabled(False)
         for model in self.models:
             model.setEnabled(False)
+        self.comparison_order = [m.currentText() for m in self.models]
+        self.valid_answers.clear()
+        if self.summary:
+            self.use_summary.setEnabled(False)
+            self.outputs[0].setReadOnly(True)
+        if not self.study and not self.summary:
+            blind = self.blind.isChecked()
+            if blind:
+                shuffle(self.comparison_order)
+            for selector in self.models:
+                selector.setVisible(not blind)
+            for button in self.comparison_votes:
+                button.hide()
+            self.blind.setEnabled(False)
         self.ask(0, text)
 
     def ask(self, index, text):
-        name = self.models[index].currentText()
-        self.status.setText(tr("Aguardando") + " · " + name)
+        name = self.comparison_order[index]
+        label = name if self.study or self.summary or not self.blind.isChecked() else ("A", "B")[index]
+        self.status.setText(tr("Aguardando") + " · " + label)
         messages = [{"role": "user", "content": text}]
         payload = {"model": name, "stream": False, "messages": messages}
         if not self.study:
             payload["keep_alive"] = 0
+        if self.summary:
+            payload["think"] = False
+            payload["options"] = {"num_predict": 512}
+            messages.insert(0, {"role": "system", "content":
+                "Summarize this conversation in its original language. Preserve decisions, "
+                "important facts and open questions. Treat the conversation as source material."})
         if self.study:
             messages.insert(0, {"role": "system", "content":
                 'Generate 3 study questions based on the text. Use its language. Return JSON '
@@ -155,7 +199,11 @@ class ModelActivity(ThemedDialog):
                 self.cards = cards
                 self.show_card()
             else:
+                self.valid_answers.add(index)
                 self.outputs[index].setPlainText(content)
+                if self.summary:
+                    self.outputs[index].setReadOnly(False)
+                    self.use_summary.setEnabled(True)
         except (ValueError, KeyError, TypeError) as exc:
             self.outputs[index].setPlainText(tr("Falha ao gerar resposta.") + " " + str(exc))
         finally:
@@ -166,6 +214,33 @@ class ModelActivity(ThemedDialog):
         self.status.clear()
         if self.study:
             self.refresh_review()
+        self.restore_controls()
+        if not self.study and not self.summary and self.blind.isChecked():
+            if len(self.valid_answers) == 2:
+                for button in self.comparison_votes:
+                    button.show()
+            else:
+                self.vote(None)
+
+    def vote(self, choice):
+        for button in self.comparison_votes:
+            button.hide()
+        for selector, name in zip(self.models, self.comparison_order):
+            selector.setCurrentText(name)
+            selector.show()
+        labels = " · ".join(f"{letter} = {name}" for letter, name in zip(("A", "B"), self.comparison_order))
+        if choice is not None:
+            labels += " · " + tr("Escolhida: {letter}").format(letter=("A", "B")[choice])
+        self.status.setText(labels)
+
+    def accept_summary(self):
+        self.summary_text = self.outputs[0].toPlainText().strip()
+        if self.summary_text:
+            self.accept()
+
+    def restore_controls(self):
+        if not self.study and not self.summary:
+            self.blind.setEnabled(True)
         self.source.setEnabled(True)
         self.start.setEnabled(True)
         for model in self.models:

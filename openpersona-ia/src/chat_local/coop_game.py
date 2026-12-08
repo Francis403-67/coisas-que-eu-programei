@@ -211,6 +211,9 @@ class CoopGameDialog(QDialog):
         self.ask.clicked.connect(self.ask_scout)
         row.addWidget(self.ask)
         layout.addLayout(row)
+        self.previous_color = QComboBox()
+        self.previous_color.setAccessibleName(tr("Cor da porta do setor anterior"))
+        layout.addWidget(self.previous_color)
         self.symbol_exchange = QWidget()
         exchange_row = QHBoxLayout(self.symbol_exchange)
         exchange_row.setContentsMargins(0, 0, 0, 0)
@@ -252,6 +255,9 @@ class CoopGameDialog(QDialog):
         menu.addAction(tr("Abrir código…"), self.import_code)
         self.challenge.setMenu(menu)
         footer.addWidget(self.challenge)
+        notebook = QPushButton(tr("Caderno de pistas"))
+        notebook.clicked.connect(self.show_notebook)
+        layout.addWidget(notebook)
         footer.addStretch()
         self.exit_button = QPushButton(tr("Fechar"))
         self.exit_button.clicked.connect(self.reject)
@@ -268,6 +274,14 @@ class CoopGameDialog(QDialog):
         self.history = []
         self.has_hint = False
         self.symbol_shared = False
+        self.previous_color.clear()
+        cross_sector = self.detective and self.round_index > 0
+        self.previous_color.setVisible(cross_sector)
+        if cross_sector:
+            self.previous_color.addItem(tr("Cor da porta do setor anterior"), None)
+            previous = self.sectors[self.round_index - 1]
+            for color in sorted(previous.colors, key=tr):
+                self.previous_color.addItem(tr(color), color)
         self.symbol_choice.clear()
         self.symbol_choice.addItem(tr("Escolha o símbolo do mapa"), None)
         for shape in sorted(sector.shapes, key=tr):
@@ -400,9 +414,15 @@ class CoopGameDialog(QDialog):
         sector = self.sectors[self.round_index]
         if (self.detective and not self.symbol_shared) or not 0 <= index < len(self.paths):
             return
+        if self.detective and self.round_index > 0:
+            previous = self.sectors[self.round_index - 1]
+            if self.previous_color.currentData() != previous.color:
+                self.status.setText(tr("Confirme a cor da porta do setor anterior antes de escolher."))
+                return
         if self.paths[index] != (sector.shape, sector.color):
             self.status.setText(tr("Essa porta não abre. Confira o símbolo do mapa e tente outra."))
             return
+        self.notebook.append(f"{tr(sector.name)} · {tr(sector.shape)} · {tr(sector.color)}")
         self.round_index += 1
         if self.game_won:
             self.heading.setText(tr("Saída encontrada!"))
@@ -413,6 +433,10 @@ class CoopGameDialog(QDialog):
             self.update_controls()
         else:
             self.load_sector()
+        if self.detective:
+            self.append_radio(tr("Registro da estação"), tr(
+                "Porta aberta no setor {sector} · {color}"
+            ).format(sector=tr(sector.name), color=tr(sector.color)))
         if sector.copilot_lies and not self.detective:
             self.append_radio(tr("Registro da estação"), tr(
                 "No setor {sector}, o copiloto mentiu. A cor certa era {color}."
@@ -437,7 +461,13 @@ class CoopGameDialog(QDialog):
             difficulty = self.difficulty_combo.currentData()
             self.begin_challenge(difficulty, new_sectors(difficulty))
 
+    def show_notebook(self):
+        from chat_local.customization import show_clue_notebook
+
+        show_clue_notebook(self, self.notebook)
+
     def begin_challenge(self, difficulty, sectors):
+        self.notebook = []
         self.round_index = 0
         self.detective = self.detective_toggle.isChecked()
         self.sectors = sectors
