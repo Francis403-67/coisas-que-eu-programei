@@ -74,7 +74,8 @@ from chat_local.ollama import OllamaClient, OllamaError
 from chat_local.personas import PersonaLibrary
 from chat_local.customization import dashboard_preferences, edit_dashboard, edit_persona, local_extensions
 from chat_local.platform_support import (
-    data_directory, get_desktop_directory, speech_engine_order, write_chat_shortcut,
+    data_directory, get_desktop_directory, is_windows, speech_engine_order, supports_desktop_tools,
+    windows_app_icon, write_chat_shortcut,
 )
 
 
@@ -315,6 +316,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.chess_dialog = None
         self.pending_generation_metrics = None
+        self.windows_vram = None
         self.generating_chat_id = None
         self.continuing_message_id = None
         self.regenerating_message_id = None
@@ -369,7 +371,7 @@ class MainWindow(QMainWindow):
         conversation_menu.addAction(tr("Criar atalho na Área de Trabalho"), self.create_desktop_shortcut)
         conversation_menu.addAction(tr("Exportar conversa"), self.export_current_chat)
         self.hide_chat_action = None
-        if sys.platform.startswith("linux"):
+        if supports_desktop_tools():
             conversation_menu.addSeparator()
             self.hide_chat_action = conversation_menu.addAction(tr("Ocultar conversa"), self.hide_current_chat)
             conversation_menu.addAction(tr("Conversas ocultas"), self.open_hidden_chats)
@@ -439,6 +441,7 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(tr("Modo leve…"), self.open_light_mode_settings)
         if sys.platform.startswith("linux"):
             tools_menu.addAction(tr("Monitor de GPU"), self.open_gpu_monitor)
+        if supports_desktop_tools():
             performance = tools_menu.addMenu(tr("Desempenho"))
             performance.addAction(tr("Liberar memória"), lambda: self.open_local_tool("MemoryDialog"))
             performance.addAction(tr("Histórico de desempenho"), lambda: self.open_local_tool("PerformanceDialog"))
@@ -449,7 +452,6 @@ class MainWindow(QMainWindow):
                 ("Leitura de PDFs locais", "PdfQuestionDialog"),
             ):
                 workspace.addAction(tr(label), lambda checked=False, dialog=dialog: self.open_local_tool(dialog))
-        if sys.platform == "win32" or sys.platform.startswith("linux"):
             tools_menu.addAction(tr("Atualizações"), self.open_updates)
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Exportar backup completo"), self.export_full_backup)
@@ -660,14 +662,20 @@ class MainWindow(QMainWindow):
         self.load_chats()
 
     def sample_generation_vram(self):
-        from chat_local.gpu_monitor import read_metric
+        if is_windows():
+            usage = self.windows_vram.read() if self.windows_vram is not None else None
+        elif sys.platform.startswith("linux"):
+            from chat_local.gpu_monitor import read_metric
 
-        readings = [read_metric(path.parent, path.name) for path in Path("/sys/class/drm").glob(
-            "card[0-9]*/device/mem_info_vram_used"
-        ) if path.parents[1].name[4:].isdigit()]
-        measured = [value for value in readings if value is not None]
-        if measured:
-            self.generation_vram_peak = max(self.generation_vram_peak or 0, sum(measured))
+            readings = [read_metric(path.parent, path.name) for path in Path("/sys/class/drm").glob(
+                "card[0-9]*/device/mem_info_vram_used"
+            ) if path.parents[1].name[4:].isdigit()]
+            measured = [value for value in readings if value is not None]
+            usage = sum(measured) if measured else None
+        else:
+            return
+        if usage is not None:
+            self.generation_vram_peak = max(self.generation_vram_peak or 0, usage)
 
     def record_generation_metrics(self, model, latency, rate, counts):
         self.latest_generation_metrics = (model, latency, rate, counts)
@@ -815,7 +823,7 @@ class MainWindow(QMainWindow):
             ("Museu das Coisas Perdidas", "Faça perguntas à testemunha e descubra o objeto e a sala.", self.open_museum),
             ("Ilha das Engrenagens", "Monte uma máquina em turnos, combinando símbolos com a IA.", self.open_gear_game),
         )
-        if sys.platform.startswith("linux"):
+        if supports_desktop_tools():
             games += (("Jogo da Velha", "Faça uma linha de três contra um modelo local.", self.open_tic_tac_toe),)
         self.games_grid = QGridLayout()
         for index, (name, description, launch) in enumerate(games):
@@ -909,7 +917,7 @@ class MainWindow(QMainWindow):
                     tr("O tabuleiro precisa do Chessnut. Reinstale as dependências com pip install -e ."),
                 )
                 return
-            personas = self.chess_guests if sys.platform.startswith("linux") else None
+            personas = self.chess_guests if supports_desktop_tools() else None
             self.chess_dialog = ChessDialog(self, self.ollama, self.installed_models, model, personas=personas)
         elif self.tabs.currentWidget() is self.games_tab and not self.chess_dialog.waiting:
             with QSignalBlocker(self.chess_dialog.models):
@@ -2787,7 +2795,14 @@ class MainWindow(QMainWindow):
         limits = {"context_tokens": context, "reply_tokens": reply} if light_mode or profile else None
         self.generation_vram_peak = None
         self.pending_generation_metrics = None
-        if sys.platform.startswith("linux"):
+        if is_windows():
+            from chat_local.windows_vram import WindowsVramQuery
+
+            try:
+                self.windows_vram = WindowsVramQuery()
+            except (OSError, AttributeError):
+                self.windows_vram = None
+        if self.windows_vram is not None or sys.platform.startswith("linux"):
             self.sample_generation_vram()
             self.vram_sampler.start()
         self.worker_thread = QThread()
@@ -2934,7 +2949,7 @@ class MainWindow(QMainWindow):
         chat_id = self.generating_chat_id
         continuing = self.continuing_message_id is not None
         has_answer = bool(answer.strip())
-        if has_answer and sys.platform.startswith("linux") and self.pending_generation_metrics is not None:
+        if has_answer and supports_desktop_tools() and self.pending_generation_metrics is not None:
             model, latency, rate, _ = self.pending_generation_metrics
             self.sample_generation_vram()
             self.database.record_performance(model, latency, rate if rate >= 0 else None, self.generation_vram_peak)
@@ -3005,6 +3020,9 @@ class MainWindow(QMainWindow):
 
     def cleanup_worker(self):
         self.vram_sampler.stop()
+        if self.windows_vram is not None:
+            self.windows_vram.close()
+            self.windows_vram = None
         if self.worker_thread is not None:
             self.worker_thread.quit()
             self.worker_thread.wait()
@@ -3037,6 +3055,8 @@ def main():
     args, qt_args = parser.parse_known_args()
 
     app = QApplication([sys.argv[0], *qt_args])
+    if is_windows():
+        app.setWindowIcon(QIcon(str(windows_app_icon())))
     configure_language(app, saved_language())
     window = MainWindow(initial_chat_id=args.chat_id)
     window.show()

@@ -14,4 +14,8 @@ O chat usa o Ollama local. A validação do launcher em Windows nativo ainda est
 
 Na primeira abertura, o instalador pede confirmação em uma janela e mostra o progresso dos downloads no console. Ao concluir, pergunta se você quer abrir o OP.
 
+A instalação também cria o atalho **OPENpersona.ia** com a logo na Área de Trabalho. Use o launcher se precisar iniciar o serviço local do Ollama.
+
+Na aba **Jogos** estão o **Jogo da Velha** e o xadrez com persona convidada. O menu **Conversa** permite ocultar e restaurar chats. Em **Ferramentas**, os menus **Desempenho** e **Pesquisa e escrita** reúnem liberação de memória, histórico de desempenho, rascunho e revisão, modo aula, caderno de pesquisa, comparação de prompts e leitura de PDFs com texto selecionável. O histórico mostra o pico de VRAM quando o driver expõe o contador de memória dedicada.
+
 No OP, use **Ferramentas → Atualizações** para verificar releases oficiais publicadas no GitHub. Para renovar uma instalação feita pelo launcher, feche o OP, renomeie apenas a subpasta `program\openpersona-ia` como cópia de segurança e rode o launcher atualizado. As conversas ficam fora dessa subpasta, em `%LOCALAPPDATA%\OPENpersona.ia`.

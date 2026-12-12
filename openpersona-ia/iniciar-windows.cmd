@@ -12,9 +12,13 @@ if not exist ".venv\openpersona-installed" (
     ".venv\Scripts\python.exe" -m pip install -e . || goto failed
     type nul > ".venv\openpersona-installed"
 )
-if /i "%~1"=="--setup-only" exit /b 0
+if /i "%~1"=="--setup-only" goto shortcut
 ".venv\Scripts\python.exe" -m chat_local.app %*
 if errorlevel 1 goto failed
+exit /b 0
+
+:shortcut
+".venv\Scripts\python.exe" -c "from chat_local.platform_support import write_windows_app_shortcut; write_windows_app_shortcut()"
 exit /b 0
 
 :failed

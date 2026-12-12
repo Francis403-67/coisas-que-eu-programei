@@ -2,7 +2,6 @@ import json
 
 import pytest
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QPainter, QPdfWriter
 from PySide6.QtWidgets import QApplication
 
 from chat_local import app as app_module
@@ -117,13 +116,7 @@ def test_lesson_sends_previous_explanation_and_the_learners_answer(window, monke
 
 def test_pdf_cites_only_the_selected_source_page(window, tmp_path, monkeypatch):
     path = tmp_path / "exemplo.pdf"
-    writer = QPdfWriter(str(path))
-    painter = QPainter(writer)
-    painter.drawText(650, 700, "Cultivo de tomates.")
-    writer.newPage()
-    painter.drawText(650, 700, "A lanterna do experimento era amarela.")
-    painter.end()
-    del painter, writer
+    write_two_page_pdf(path)
     pages = read_pdf(path)
     assert select_passages(pages, "Qual a cor da lanterna?")[0][0] == 2
 
@@ -139,6 +132,32 @@ def test_pdf_cites_only_the_selected_source_page(window, tmp_path, monkeypatch):
     dialog.ask_pdf()
     assert dialog.output.toPlainText() == "Amarela."
     assert dialog.sources.toPlainText() == "Página 2\nA lanterna do experimento era amarela."
+
+
+def write_two_page_pdf(path):
+    # A standard PDF font keeps this fixture independent of installed fonts.
+    resources = b"/MediaBox [0 0 400 300] /Resources << /Font << /F1 5 0 R >> >>"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        b"<< /Type /Page /Parent 2 0 R " + resources + b" /Contents 6 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R " + resources + b" /Contents 7 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for text in (b"Cultivo de tomates.", b"A lanterna do experimento era amarela."):
+        stream = b"BT /F1 12 Tf 40 250 Td (" + text + b") Tj ET\n"
+        objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"endstream")
+    document = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(document))
+        document += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(document)
+    document += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        document += b"%010d 00000 n \n" % offset
+    document += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    path.write_bytes(document)
 
 
 def test_memory_only_unloads_an_idle_model_and_filters_performance(window, monkeypatch):

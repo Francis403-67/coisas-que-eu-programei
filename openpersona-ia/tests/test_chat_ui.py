@@ -1,13 +1,10 @@
 import base64
 import os
-import sys
 import time
 import json
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-import pytest
 
 from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPointF, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPixmap
@@ -1146,7 +1143,6 @@ def test_pinned_response_navigation_and_reopen(tmp_path, monkeypatch):
         window.close()
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux chat menu")
 def test_hidden_chat_stays_out_of_search_and_can_be_restored_after_reopen(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(app_module, "data_directory", lambda: tmp_path)

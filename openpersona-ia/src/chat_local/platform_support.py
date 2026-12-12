@@ -20,6 +20,14 @@ def is_windows():
     return sys.platform == "win32"
 
 
+def supports_desktop_tools():
+    return is_windows() or sys.platform.startswith("linux")
+
+
+def windows_app_icon():
+    return Path(__file__).with_name("assets") / "openpersona-ia.ico"
+
+
 def data_directory():
     if is_windows():
         local = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
@@ -54,13 +62,15 @@ def launch_arguments(chat_id):
     return [*args, "--chat-id", str(chat_id)]
 
 
-def write_windows_shortcut(path, executable, args):
+def write_windows_shortcut(path, executable, args, *, icon=None):
     # Pass paths as data so spaces, Unicode, and quotes cannot change the script.
     script = (
         "$ErrorActionPreference = 'Stop'; "
         "$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:OPENPERSONA_LINK); "
         "$link.TargetPath = $env:OPENPERSONA_TARGET; "
-        "$link.Arguments = $env:OPENPERSONA_ARGS; $link.Save()"
+        "$link.Arguments = $env:OPENPERSONA_ARGS; "
+        "if ($env:OPENPERSONA_ICON) { $link.IconLocation = $env:OPENPERSONA_ICON }; "
+        "$link.Save()"
     )
     powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / (
         "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -70,7 +80,8 @@ def write_windows_shortcut(path, executable, args):
             [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
             env={**os.environ, "OPENPERSONA_LINK": str(path),
                  "OPENPERSONA_TARGET": str(executable),
-                 "OPENPERSONA_ARGS": subprocess.list2cmdline(args)},
+                 "OPENPERSONA_ARGS": subprocess.list2cmdline(args),
+                 "OPENPERSONA_ICON": f"{icon},0" if icon else ""},
             check=True, capture_output=True, timeout=10,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -78,6 +89,21 @@ def write_windows_shortcut(path, executable, args):
         raise OSError(str(exc)) from exc
     if not path.is_file():
         raise OSError(f"Windows Shell did not create {path}")
+
+
+def windows_gui_executable():
+    executable = Path(sys.executable)
+    windowless = executable.with_name("pythonw.exe")
+    return windowless if not getattr(sys, "frozen", False) and windowless.is_file() else executable
+
+
+def write_windows_app_shortcut():
+    desktop = get_desktop_directory()
+    desktop.mkdir(parents=True, exist_ok=True)
+    path = desktop / "OPENpersona.ia.lnk"
+    args = [] if getattr(sys, "frozen", False) else ["-m", "chat_local.app"]
+    write_windows_shortcut(path, windows_gui_executable(), args, icon=windows_app_icon())
+    return path
 
 
 def write_chat_shortcut(desktop, title, chat_id, icon_path=""):
@@ -89,11 +115,9 @@ def write_chat_shortcut(desktop, title, chat_id, icon_path=""):
         if name.split(".", 1)[0].rstrip().upper() in WINDOWS_DEVICE_NAMES:
             name = f"OPENpersona-{name}"
         path = desktop / f"{name}.lnk"
-        if not getattr(sys, "frozen", False):
-            windowless = executable.with_name("pythonw.exe")
-            if windowless.is_file():
-                executable = windowless
-        write_windows_shortcut(path, executable, args)
+        custom_icon = Path(icon_path)
+        icon = custom_icon if custom_icon.suffix.lower() == ".ico" and custom_icon.is_file() else windows_app_icon()
+        write_windows_shortcut(path, windows_gui_executable(), args, icon=icon)
         return path
 
     path = desktop / f"{name}.desktop"

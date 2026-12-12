@@ -1,5 +1,4 @@
 import json
-import sys
 import time
 from io import BytesIO
 
@@ -130,7 +129,6 @@ def wait_for_model(app, dialog):
     assert not dialog.waiting
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux persona invitation")
 def test_invited_chat_persona_comments_on_the_full_match_and_can_retry(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     requests = []

@@ -1,5 +1,4 @@
 import json
-import sys
 import time
 from io import BytesIO
 
@@ -34,7 +33,6 @@ def test_ollama_receives_only_empty_squares_and_rejects_an_occupied_one(monkeypa
     assert "4 | X | 6" in requests[0]["messages"][1]["content"]
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux games tab")
 def test_game_from_menu_retries_failed_move_and_resets_after_win(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(app_module, "data_directory", lambda: tmp_path)

@@ -16,6 +16,9 @@ build = ["pyinstaller>=6.12,<7"]
 [project.scripts]
 openpersona-ia = "chat_local.app:main"
 
+[tool.setuptools.package-data]
+chat_local = ["assets/*.ico"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
