@@ -62,13 +62,21 @@ from PySide6.QtWidgets import (
 
 from chat_local.i18n import LANGUAGES, configure_language, save_language, saved_language, tr
 from chat_local.activities import ModelActivity, PromptLibrary
+from chat_local.adaptive import resolve_limits
+from chat_local.adaptive_dialog import AdaptiveDialog, AdaptiveProbe
 from chat_local.appearance import (
     DENSITIES, THEMES, AppearanceDialog, AppearanceRoot, ThemedDialog, window_styles,
 )
-from chat_local.attachments import AttachmentPreview, MessageComposer
+from chat_local.attachments import AttachmentPreview, MessageComposer, remove_unreferenced_images
+from chat_local.guardian import (
+    FALLBACK, LOCAL_NOTICE, MAX_REPLY_CHARS, NOTICE, GuardianTurn, candidate_events,
+    local_deescalation, violates_policy,
+)
+from chat_local.history_dialogs import confirm_context_reset, confirm_message_deletion
 from chat_local.database import Database
 from chat_local.backup import create_backup, import_backup
 from chat_local.export import attachment_display_name, format_chat_export
+from chat_local.mascot import MascotController, mascot_splash
 from chat_local.model_manager import ModelManagerDialog
 from chat_local.ollama import OllamaClient, OllamaError
 from chat_local.personas import PersonaLibrary
@@ -132,9 +140,9 @@ def _has_repeated_thinking_loop(text: str) -> bool:
 
 
 class ChatWorker(QObject):
-    chunk_received = Signal(str)
+    guardian_result = Signal(str)
+    guardian_blocked = Signal()
     generation_metrics = Signal(str, float, float, object)
-    thinking_received = Signal(str)
     retrying_without_thinking = Signal(str)
     finished = Signal(str, str)
     cancelled = Signal(str, str, str)
@@ -150,11 +158,13 @@ class ChatWorker(QObject):
         block_repetitive_thinking: bool = True,
         *,
         token_limits: dict[str, int] | None = None,
+        previous_answer: str = "",
     ):
         super().__init__()
         self.client = client
         self.model = model
-        self.messages = messages
+        self.guardian = GuardianTurn(messages, self.guardian_result.emit)
+        self.previous_answer = previous_answer
         self.temperature = temperature
         self.fast_mode = fast_mode
         self.block_repetitive_thinking = block_repetitive_thinking
@@ -175,6 +185,7 @@ class ChatWorker(QObject):
             return None
         thinking_started_at = None
         thinking_length = 0
+        reply_length = 0
         last_thinking_check = 0
         has_answer = False
         started = monotonic()
@@ -182,8 +193,8 @@ class ChatWorker(QObject):
         options = dict(self.token_limits)
         if getattr(self.client, "supports_stream_metrics", False):
             options["report_metrics"] = True
-        events = self.client.stream_chat_events(
-            self.model, self.messages, self.temperature, self._cancel_event, think=think, **options,
+        events = candidate_events(
+            self.client, self.model, self.guardian.request_messages(), self.temperature, self._cancel_event, think=think, **options,
         )
         with closing(events):
             for event_type, chunk in events:
@@ -198,17 +209,18 @@ class ChatWorker(QObject):
                         ) else -1
                         self.generation_metrics.emit(self.model, first_text, rate, metrics)
                     continue
+                reply_length += len(chunk)
+                if reply_length > MAX_REPLY_CHARS:
+                    return "guardian_limit"
                 if event_type == "content":
                     if first_text is None and chunk.strip():
                         first_text = monotonic() - started
                         self.generation_metrics.emit(self.model, first_text, -1, None)
                     answer.append(chunk)
                     has_answer = has_answer or bool(chunk.strip())
-                    self.chunk_received.emit(chunk)
                     continue
 
                 thinking.append(chunk)
-                self.thinking_received.emit(chunk)
                 if not self.block_repetitive_thinking or has_answer:
                     continue
 
@@ -230,6 +242,11 @@ class ChatWorker(QObject):
         return None
 
     def run(self):
+        local_reply = local_deescalation(self.guardian.messages)
+        if local_reply and not self._cancel_event.is_set():
+            self.guardian_result.emit("local")
+            self.finished.emit(local_reply, "")
+            return
         answer = []
         thinking = []
         first_thinking = ""
@@ -237,7 +254,7 @@ class ChatWorker(QObject):
         reason = None
         try:
             reason = self.stream_attempt(False if self.fast_mode else None, answer, thinking)
-            if reason and not self.fast_mode and not self._cancel_event.is_set():
+            if reason and reason != "guardian_limit" and not self.fast_mode and not self._cancel_event.is_set():
                 first_thinking = "".join(thinking)
                 answer.clear()
                 thinking.clear()
@@ -252,14 +269,44 @@ class ChatWorker(QObject):
 
         final_answer = "".join(answer)
         final_thinking = "".join(thinking)
+        candidate = self.previous_answer + " " + final_answer if self.previous_answer else final_answer
+        trace = final_thinking or first_thinking
+        unsuitable = reason == "guardian_limit" or self.guardian.unsafe(candidate) or self.guardian.unsafe(trace)
         if self._cancel_event.is_set():
-            self.cancelled.emit(final_answer, final_thinking or first_thinking, self._cancel_reason or "user")
+            if unsuitable:
+                self.guardian_result.emit("blocked")
+            self.cancelled.emit(
+                "" if unsuitable else final_answer, "" if unsuitable else trace,
+                self._cancel_reason or "user",
+            )
+        elif unsuitable:
+            self.guardian.corrective = True
+            self.recover()
         elif error:
-            self.failed.emit(error, final_answer, final_thinking or first_thinking)
+            self.failed.emit(tr("Falha ao gerar resposta.") if violates_policy(error) else error, final_answer, trace)
         elif reason:
-            self.cancelled.emit(final_answer, final_thinking or first_thinking, reason)
+            self.cancelled.emit(final_answer, trace, reason)
         else:
             self.finished.emit(final_answer, final_thinking)
+
+    def recover(self):
+        answer, thinking = [], []
+        try:
+            reason = self.stream_attempt(False, answer, thinking)
+        except Exception:
+            reason = "failed"
+        if self._cancel_event.is_set():
+            self.guardian_result.emit("blocked")
+            self.cancelled.emit("", "", self._cancel_reason or "user")
+            return
+        text, trace = "".join(answer), "".join(thinking)
+        candidate = self.previous_answer + " " + text if self.previous_answer else text
+        if reason or not text.strip() or self.guardian.unsafe(trace):
+            self.guardian_result.emit("blocked")
+        elif self.guardian.review(candidate) == "allowed":
+            self.finished.emit(text, trace)
+            return
+        self.guardian_blocked.emit()
 
 
 class ConversationView(QTextBrowser):
@@ -299,7 +346,9 @@ class ConversationView(QTextBrowser):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, initial_chat_id: int | None = None):
+    guardian_event = Signal(str)
+
+    def __init__(self, initial_chat_id: int | None = None, *, show_startup=False):
         super().__init__()
         self.setWindowTitle("OPENpersona.ia")
         self.setObjectName("chatWindow")
@@ -308,16 +357,30 @@ class MainWindow(QMainWindow):
         self.data_dir = data_directory()
         self.attachments_dir = self.data_dir / "attachments"
         self.database = Database(self.data_dir / "chat-local.sqlite3")
+        self.mascot = MascotController(self)
+        self.startup_splash = None
+        if show_startup and self.mascot.settings.visible:
+            self.startup_splash = mascot_splash()
+            QApplication.processEvents()
         self.ollama = OllamaClient()
+        self.ollama.guardian_report = self.guardian_event.emit
+        self.guardian_event.connect(self.record_guardian_event)
+        self.guardian_notice = ""
+        self.adaptive_probe = AdaptiveProbe(self)
         self.installed_models: list[str] = []
         self.ollama_unreachable = False
         self.chat_id = None
+        self.mobile = None
+        self.remote_generation = False
         self.worker_thread = None
         self.worker = None
         self.chess_dialog = None
         self.pending_generation_metrics = None
         self.windows_vram = None
         self.generating_chat_id = None
+        self.generation_revision = None
+        self.pending_context_reset = None
+        self.close_after_context_reset = False
         self.continuing_message_id = None
         self.regenerating_message_id = None
         self.message_action_token = uuid4().hex
@@ -370,6 +433,7 @@ class MainWindow(QMainWindow):
         conversation_menu.addAction(tr("Renomear chat"), self.rename_chat)
         conversation_menu.addAction(tr("Criar atalho na Área de Trabalho"), self.create_desktop_shortcut)
         conversation_menu.addAction(tr("Exportar conversa"), self.export_current_chat)
+        conversation_menu.addAction(tr("Reiniciar comportamento"), self.reset_persona_context)
         self.hide_chat_action = None
         if supports_desktop_tools():
             conversation_menu.addSeparator()
@@ -439,9 +503,13 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(tr("Idioma da interface"), self.choose_interface_language)
         tools_menu.addAction(tr("Configurar voz"), self.open_voice_settings)
         tools_menu.addAction(tr("Modo leve…"), self.open_light_mode_settings)
+        tools_menu.addAction("OpenPersona Guardian", self.open_guardian)
+        tools_menu.addAction("OpenPersona Mobile", self.open_mobile)
+        tools_menu.addAction(tr("Sobre o OPENpersona.ia"), lambda: self.mascot.feature("about"))
         if sys.platform.startswith("linux"):
             tools_menu.addAction(tr("Monitor de GPU"), self.open_gpu_monitor)
         if supports_desktop_tools():
+            tools_menu.addAction("OpenPersona Adaptive", self.open_adaptive)
             performance = tools_menu.addMenu(tr("Desempenho"))
             performance.addAction(tr("Liberar memória"), lambda: self.open_local_tool("MemoryDialog"))
             performance.addAction(tr("Histórico de desempenho"), lambda: self.open_local_tool("PerformanceDialog"))
@@ -604,6 +672,7 @@ class MainWindow(QMainWindow):
         self.welcome_panel = QWidget()
         welcome_layout = QVBoxLayout(self.welcome_panel)
         welcome_layout.addStretch()
+        self.mascot.attach("welcome", welcome_layout)
         self.welcome_title = QLabel()
         title_font = self.welcome_title.font()
         title_font.setPointSize(20)
@@ -618,6 +687,9 @@ class MainWindow(QMainWindow):
         self.welcome_action = QPushButton()
         self.welcome_action.clicked.connect(self.start_from_welcome)
         welcome_layout.addWidget(self.welcome_action, alignment=Qt.AlignmentFlag.AlignHCenter)
+        tutorial = QPushButton(tr("Primeiros passos"))
+        tutorial.clicked.connect(lambda: self.mascot.feature("intro"))
+        welcome_layout.addWidget(tutorial, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.dashboard = QGridLayout()
         welcome_layout.addLayout(self.dashboard)
         organize = QPushButton(tr("Organizar atalhos"))
@@ -634,6 +706,7 @@ class MainWindow(QMainWindow):
         chat_layout.addWidget(self.thinking_panel)
         chat_layout.addWidget(self.message_search_panel)
         chat_layout.addWidget(self.messages_edit, 1)
+        self.mascot.attach("chat", chat_layout)
         chat_layout.addLayout(attachment_row)
         chat_layout.addWidget(self.attachment_preview)
         chat_layout.addWidget(self.input_edit)
@@ -660,6 +733,8 @@ class MainWindow(QMainWindow):
         self.vram_sampler.timeout.connect(self.sample_generation_vram)
         self.load_models()
         self.load_chats()
+        if supports_desktop_tools() and self.database.get_adaptive_preferences().enabled:
+            self.adaptive_probe.refresh(self.model_combo.currentText())
 
     def sample_generation_vram(self):
         if is_windows():
@@ -720,6 +795,46 @@ class MainWindow(QMainWindow):
         monitor.show()
         monitor.raise_()
         monitor.activateWindow()
+
+    def record_guardian_event(self, disposition):
+        self.database.record_guardian_result(disposition)
+
+    def open_mobile(self):
+        from chat_local.mobile.controller import MobileController
+        from chat_local.mobile.dialog import MobileDialog
+
+        if self.mobile is None:
+            self.mobile = MobileController(self)
+        dialog = MobileDialog(self, self.mobile)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_guardian(self):
+        from chat_local.guardian_dialog import GuardianDialog
+
+        dialog = GuardianDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_adaptive(self):
+        dialog = AdaptiveDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def generation_limits(self, model, *, use_profile=True):
+        preferences = self.database.get_adaptive_preferences()
+        if preferences.enabled:
+            self.adaptive_probe.refresh(model)
+        return resolve_limits(
+            preferences, self.adaptive_probe.generation_snapshot(), model, self.database.get_light_mode(),
+            self.model_profile(model) if use_profile or preferences.enabled else None,
+        )
 
     def open_light_mode_settings(self):
         enabled, context, reply = self.database.get_light_mode()
@@ -816,6 +931,7 @@ class MainWindow(QMainWindow):
         manage.clicked.connect(lambda: self.open_model_manager())
         model_row.addWidget(manage)
         self.games_layout.addLayout(model_row)
+        self.mascot.attach("games", self.games_layout)
 
         games = (
             ("Xadrez", "Dispute uma partida de xadrez contra a IA.", self.open_chess),
@@ -824,7 +940,10 @@ class MainWindow(QMainWindow):
             ("Ilha das Engrenagens", "Monte uma máquina em turnos, combinando símbolos com a IA.", self.open_gear_game),
         )
         if supports_desktop_tools():
-            games += (("Jogo da Velha", "Faça uma linha de três contra um modelo local.", self.open_tic_tac_toe),)
+            games += (
+                ("Jogo da Velha", "Faça uma linha de três contra um modelo local.", self.open_tic_tac_toe),
+                ("OpenPersona Society", "Observe ou administre uma sociedade com habitantes locais.", self.open_society),
+            )
         self.games_grid = QGridLayout()
         for index, (name, description, launch) in enumerate(games):
             card = QWidget()
@@ -888,6 +1007,19 @@ class MainWindow(QMainWindow):
 
         self.open_model_game(TicTacToeDialog, tr("Jogo da Velha"))
 
+    def open_society(self):
+        from chat_local.society.ui import SocietyDialog
+
+        try:
+            dialog = SocietyDialog(self, self.selected_game_model())
+        except (sqlite3.Error, OSError):
+            QMessageBox.warning(self, "OpenPersona Society", tr("Não foi possível abrir as sociedades salvas."))
+            return
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
     def open_model_game(self, dialog_type, title):
         model = self.selected_game_model()
         if model not in self.installed_models:
@@ -941,7 +1073,7 @@ class MainWindow(QMainWindow):
             }
 
     def open_appearance_settings(self):
-        dialog = AppearanceDialog(self, self.appearance_settings)
+        dialog = AppearanceDialog(self, self.appearance_settings, mascot_preferences=self.mascot.preferences)
         dialog.preview_changed.connect(self.apply_appearance)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             settings = dialog.values()
@@ -1040,6 +1172,7 @@ class MainWindow(QMainWindow):
         dialog = ModelManagerDialog(self, self.ollama)
         dialog.model_name.setText(preferred_model)
         try:
+            dialog.mascot_activity.connect(self.mascot.state)
             dialog.exec()
             if dialog.models is not None:
                 names = [name for name, _ in dialog.models]
@@ -1061,6 +1194,7 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def load_models(self):
+        self.mascot.state("loading")
         try:
             models = self.ollama.list_models()
             self.installed_models = models
@@ -1068,9 +1202,11 @@ class MainWindow(QMainWindow):
             self.model_combo.clear()
             self.model_combo.addItems(models)
             self.status_label.clear()
+            self.mascot.state("greet")
         except OllamaError as exc:
             self.ollama_unreachable = True
             self.status_label.setText(tr(str(exc)))
+            self.mascot.state("tilt")
         self.update_games_models()
         self.update_welcome()
 
@@ -1101,7 +1237,7 @@ class MainWindow(QMainWindow):
     def summarize_conversation(self):
         if self.chat_id is None:
             return
-        text = "\n\n".join(f"{row['role']}: {row['content']}" for row in self.database.list_messages(self.chat_id))
+        text = "\n\n".join(f"{row['role']}: {row['content']}" for row in self.database.list_context_messages(self.chat_id))
         if not text.strip():
             return
         dialog = ModelActivity(self, source=text, summary=True)
@@ -1382,7 +1518,10 @@ class MainWindow(QMainWindow):
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 template = dialog.selected_template()
                 if template is not None:
-                    self.create_chat_from_persona(template)
+                    if template.get("official"):
+                        self.mascot.converse()
+                    else:
+                        self.create_chat_from_persona(template)
         finally:
             dialog.deleteLater()
 
@@ -1403,7 +1542,8 @@ class MainWindow(QMainWindow):
             if models is None or model not in models:
                 return
         previous_chat = getattr(self, "chat_id", None)
-        self.create_chat(template["name"], **template["settings"])
+        settings = {key: value for key, value in template["settings"].items() if key != "mobile_profile"}
+        self.create_chat(template["name"], **settings)
         if "id" in template and self.chat_id is not None and self.chat_id != previous_chat:
             db = self.database.connection
             with db:
@@ -1609,7 +1749,12 @@ class MainWindow(QMainWindow):
             self.response_avatar_html = '<img src="openpersona-avatar://response" style="vertical-align: middle"> &nbsp;'
         self.message_positions = {}
         latest_thinking = ""
+        cutoff = max((message["id"] for message in messages if message["context_reset"]), default=0)
         for message in messages:
+            if message["context_reset"]:
+                self.messages_edit.append(f'<p align="center"><i>{tr("Contexto da persona reiniciado.")}</i></p>')
+                latest_thinking = ""
+                continue
             self.append_message(
                 message["role"],
                 message["content"],
@@ -1617,6 +1762,7 @@ class MainWindow(QMainWindow):
                 bool(message["interrupted"]),
                 message_id=message["id"],
                 can_regenerate=message["id"] == messages[-1]["id"],
+                in_context=message["id"] > cutoff,
             )
             if message["role"] == "assistant" and message["thinking"]:
                 latest_thinking = message["thinking"]
@@ -1676,7 +1822,7 @@ class MainWindow(QMainWindow):
 
     def refresh_continue_button(self):
         messages = (
-            self.database.list_messages(self.chat_id)
+            self.database.list_context_messages(self.chat_id)
             if self.chat_id is not None
             else []
         )
@@ -2367,7 +2513,7 @@ class MainWindow(QMainWindow):
     def regenerate_response(self):
         if self.chat_id is None or self.worker_thread is not None:
             return
-        messages = self.database.list_messages(self.chat_id)
+        messages = self.database.list_context_messages(self.chat_id)
         preceding = messages
         replacing_id = None
         if messages and messages[-1]["role"] == "assistant":
@@ -2426,6 +2572,62 @@ class MainWindow(QMainWindow):
             self.status_label.setText(tr("Conversa restaurada."))
         dialog.deleteLater()
 
+    def reset_persona_context(self):
+        chat_id = self.chat_id
+        if chat_id is None or self.pending_context_reset is not None:
+            return
+        linked_persona = self.database.connection.execute(
+            "SELECT 1 FROM chat_personas WHERE chat_id = ?", (chat_id,),
+        ).fetchone()
+        clear_memory = confirm_context_reset(self, bool(linked_persona))
+        if clear_memory is None:
+            return
+        if self.worker is not None:
+            self.pending_context_reset = (chat_id, clear_memory)
+            self.abort_button.setEnabled(False)
+            self.status_label.setText(tr("Interrompendo a geração para reiniciar o contexto…"))
+            self.worker.cancel("context_reset")
+            return
+        self.apply_context_reset(chat_id, clear_memory)
+
+    def apply_context_reset(self, chat_id, clear_memory):
+        try:
+            if not self.database.reset_chat_context(chat_id, clear_memory=clear_memory):
+                return
+        except sqlite3.Error:
+            self.status_label.setText(tr("Não foi possível reiniciar o contexto."))
+            return
+        if self.chat_id == chat_id:
+            self.render_current_chat()
+            self.messages_edit.moveCursor(QTextCursor.MoveOperation.End)
+            self.refresh_continue_button()
+        self.load_chats()
+        self.status_label.setText(tr("Contexto da persona reiniciado."))
+
+    def delete_chat_message(self, chat_id, message_id):
+        if self.worker_thread is not None or self.pending_context_reset is not None:
+            self.status_label.setText(tr("Aguarde ou pare a geração antes de excluir mensagens."))
+            return
+        scope = confirm_message_deletion(self)
+        if scope is None or self.worker_thread is not None:
+            return
+        try:
+            removed = self.database.delete_messages(chat_id, message_id, scope)
+        except sqlite3.Error:
+            self.status_label.setText(tr("Não foi possível excluir as mensagens."))
+            return
+        if removed is None:
+            return
+        remove_unreferenced_images(self.database, self.attachments_dir, removed, self.pending_images)
+        if self.chat_id == chat_id:
+            self.stop_speech()
+            self.render_current_chat()
+            self.reset_message_search(self.message_search_edit.text())
+            self.refresh_continue_button()
+            self.populate_pins()
+        self.load_chats()
+        self.status_label.setText(tr("Mensagens excluídas da conversa."))
+
     def delete_chat(self):
         if self.chat_id is None:
             return
@@ -2468,6 +2670,7 @@ class MainWindow(QMainWindow):
         *,
         message_id: int | None = None,
         can_regenerate: bool = False,
+        in_context: bool = True,
     ):
         start = self.messages_edit.document().characterCount() - 1
         label = tr("Você") if role == "user" else tr("IA")
@@ -2493,7 +2696,9 @@ class MainWindow(QMainWindow):
                 f"<i>[Imagem anexada: {html.escape(attachment_display_name(path))}]</i>"
             )
         if role == "user" and message_id is not None:
-            self.append_message_actions([("edit-question", tr("Editar e reenviar"))], message_id)
+            actions = [("edit-question", tr("Editar e reenviar"))] if in_context else []
+            actions.append(("delete-message", tr("Excluir mensagem")))
+            self.append_message_actions(actions, message_id)
         if role == "assistant" and message_id is not None:
             actions = []
             if content:
@@ -2504,10 +2709,10 @@ class MainWindow(QMainWindow):
                 if interrupted:
                     actions.append(("continue", tr("Continuar")))
                 actions.append(("regenerate", tr("Regenerar resposta")))
-            if actions:
-                self.append_message_actions(actions, message_id)
+            actions.append(("delete-message", tr("Excluir mensagem")))
+            self.append_message_actions(actions, message_id)
             if content.strip() and not interrupted:
-                self.append_message_actions([("follow-up", tr("Pedir à IA ▾"))], message_id)
+                self.append_message_actions([("follow-up", tr("Pedir à IA ▾" if in_context else "Ações ▾"))], message_id)
         self.messages_edit.append("")
         if role == "assistant":
             self.messages_edit.color_links(start)
@@ -2569,7 +2774,15 @@ class MainWindow(QMainWindow):
             return
         messages = self.database.list_messages(self.chat_id)
         message = next((row for row in messages if str(row["id"]) == message_id), None)
-        if message is not None and message["role"] == "user" and action == "edit-question":
+        if message is None or message["role"] not in ("user", "assistant"):
+            return
+        if action == "delete-message":
+            self.delete_chat_message(self.chat_id, message["id"])
+            return
+        in_context = message["id"] > self.database.context_cutoff(self.chat_id)
+        if not in_context and action in {"edit-question", "study", "branch", "regenerate", "continue", *FOLLOW_UPS}:
+            return
+        if message["role"] == "user" and action == "edit-question":
             if self.worker_thread is None:
                 question, ok = QInputDialog.getMultiLineText(
                     self, tr("Editar e reenviar"), tr("Mensagem"), message["content"],
@@ -2577,7 +2790,7 @@ class MainWindow(QMainWindow):
                 if ok and question.strip() and self.branch_from_response(message["id"], edited_question=question.strip()):
                     self.request_response()
             return
-        if message is None or message["role"] != "assistant":
+        if message["role"] != "assistant":
             return
         if action == "follow-up":
             if message["interrupted"] or not message["content"].strip():
@@ -2593,8 +2806,9 @@ class MainWindow(QMainWindow):
             if message["pinned"]:
                 label = tr("Editar nota") if message["pin_note"] else tr("Adicionar nota")
                 actions[menu.addAction(label)] = "pin-note"
-            actions[menu.addAction(tr("Estudar esta resposta"))] = "study"
-            actions[menu.addAction(tr("Criar ramificação"))] = "branch"
+            if in_context:
+                actions[menu.addAction(tr("Estudar esta resposta"))] = "study"
+                actions[menu.addAction(tr("Criar ramificação"))] = "branch"
             chosen = menu.exec(QCursor.pos())
             menu.deleteLater()
             if chosen in actions:
@@ -2660,6 +2874,8 @@ class MainWindow(QMainWindow):
     def branch_from_response(self, message_id: int, *, edited_question=None):
         if self.chat_id is None:
             return
+        if message_id <= self.database.context_cutoff(self.chat_id):
+            return
         if self.worker_thread is not None:
             self.status_label.setText(tr("Aguarde ou pare a geração antes de criar uma ramificação."))
             return
@@ -2692,7 +2908,7 @@ class MainWindow(QMainWindow):
         if self.chat_id is None:
             QMessageBox.information(self, tr("Chat"), tr("Crie um chat antes de enviar uma mensagem."))
             return
-        if self.worker_thread is not None:
+        if self.worker_thread is not None or (self.mobile and (self.mobile.game_busy or self.mobile.reserved(self.chat_id))):
             return
 
         content = self.input_edit.toPlainText().strip()
@@ -2712,7 +2928,7 @@ class MainWindow(QMainWindow):
     def continue_response(self):
         if self.chat_id is None or self.worker_thread is not None:
             return
-        messages = self.database.list_messages(self.chat_id)
+        messages = self.database.list_context_messages(self.chat_id)
         if (
             not messages
             or messages[-1]["role"] != "assistant"
@@ -2728,15 +2944,20 @@ class MainWindow(QMainWindow):
         continuing_message_id: int | None = None,
         *,
         regenerating_message_id: int | None = None,
+        remote_chat_id: int | None = None,
     ):
-        if self.chat_id is None or self.worker_thread is not None:
-            return
-        chat_id = self.chat_id
-        model = self.model_combo.currentText()
+        remote = remote_chat_id is not None
+        chat_id = remote_chat_id if remote else self.chat_id
+        if chat_id is None or self.worker_thread is not None or (self.mobile and self.mobile.game_busy):
+            return False
+        chat = self.database.get_chat(chat_id)
+        if chat is None:
+            return False
+        model = chat["model"] if remote else self.model_combo.currentText()
         if not model:
-            return
+            return False
         messages = []
-        persona_prompt = self.system_edit.toPlainText().strip()
+        persona_prompt = (chat["system_prompt"] if remote else self.system_edit.toPlainText()).strip()
         system_prompt = DEFAULT_RESPONSE_INSTRUCTION
         if persona_prompt:
             system_prompt += f"\n\nInstruções da persona:\n{persona_prompt}"
@@ -2748,15 +2969,15 @@ class MainWindow(QMainWindow):
             system_prompt += "\n\nMemória fornecida pelo usuário para esta persona:\n" + memory["body"]
         messages.append({"role": "system", "content": system_prompt})
         try:
-            stored_messages = self.database.list_messages(chat_id)
-            has_partial_answer = False
+            stored_messages = self.database.list_context_messages(chat_id)
+            previous_answer = ""
             for message in stored_messages:
                 if message["id"] == regenerating_message_id:
                     continue
                 if message["role"] == "assistant" and not message["content"].strip():
                     continue
                 if message["id"] == continuing_message_id:
-                    has_partial_answer = True
+                    previous_answer = message["content"]
                 request_message = {
                     "role": message["role"],
                     "content": message["content"],
@@ -2768,7 +2989,7 @@ class MainWindow(QMainWindow):
                         for path in image_paths
                     ]
                 messages.append(request_message)
-            if has_partial_answer:
+            if previous_answer:
                 messages.append(
                     {
                         "role": "user",
@@ -2779,20 +3000,20 @@ class MainWindow(QMainWindow):
                     }
                 )
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(
-                self,
-                tr("Falha ao carregar imagem"),
-                f"Não foi possível preparar uma imagem do histórico: {exc}",
-            )
-            return
+            if not remote:
+                QMessageBox.warning(
+                    self,
+                    tr("Falha ao carregar imagem"),
+                    f"Não foi possível preparar uma imagem do histórico: {exc}",
+                )
+            return False
 
+        self.remote_generation = remote
         self.continuing_message_id = continuing_message_id
         self.regenerating_message_id = regenerating_message_id
-        light_mode, context, reply = self.database.get_light_mode()
-        profile = self.model_profile(model)
-        if profile:
-            context, reply = profile
-        limits = {"context_tokens": context, "reply_tokens": reply} if light_mode or profile else None
+        self.generation_revision = chat["history_revision"]
+        selected_limits = self.generation_limits(model)
+        limits = dict(zip(("context_tokens", "reply_tokens"), selected_limits)) if selected_limits else None
         self.generation_vram_peak = None
         self.pending_generation_metrics = None
         if is_windows():
@@ -2810,39 +3031,43 @@ class MainWindow(QMainWindow):
             self.ollama,
             model,
             messages,
-            self.temperature_edit.value(),
-            self.fast_mode,
-            self.block_repetitive_thinking,
-            token_limits=limits,
+            chat["temperature"] if remote else self.temperature_edit.value(),
+            bool(chat["fast_mode"]) if remote else self.fast_mode,
+            bool(chat["block_repetitive_thinking"]) if remote else self.block_repetitive_thinking,
+            token_limits=limits, previous_answer=previous_answer,
         )
         self.worker.moveToThread(self.worker_thread)
         self.worker_thread.finished.connect(self.worker.deleteLater)
         self.worker_thread.started.connect(self.worker.run)
-        self.worker.chunk_received.connect(self.receive_chunk)
+        self.guardian_notice = ""
+        self.worker.guardian_result.connect(self.record_chat_guardian_result)
+        self.worker.guardian_blocked.connect(self.finish_guardian_blocked)
         self.worker.generation_metrics.connect(self.record_generation_metrics)
-        self.worker.thinking_received.connect(self.receive_thinking)
         self.worker.retrying_without_thinking.connect(self.show_thinking_retry)
         self.worker.finished.connect(self.finish_response)
         self.worker.cancelled.connect(self.finish_cancelled)
         self.worker.failed.connect(self.fail_response)
-        label = tr("IA")
-        if continuing_message_id is not None:
-            label = "IA (continuação)"
-        elif regenerating_message_id is not None:
-            label = "IA (nova tentativa)"
-        self.messages_edit.append(f"<b>{label}:</b>")
-        self.thinking_edit.clear()
-        self.thinking_toggle.setChecked(False)
-        self.thinking_toggle.setEnabled(True)
-        self.thinking_toggle.setText(tr("Aguardando pensamento do modelo..."))
-        self.status_label.setText(tr("Aguardando resposta do modelo..."))
-        self.status_label.setToolTip("")
+        if chat_id == self.chat_id:
+            label = tr("IA")
+            if continuing_message_id is not None:
+                label = "IA (continuação)"
+            elif regenerating_message_id is not None:
+                label = "IA (nova tentativa)"
+            self.messages_edit.append(f"<b>{label}:</b>")
+            self.thinking_edit.clear()
+            self.thinking_toggle.setChecked(False)
+            self.thinking_toggle.setEnabled(False)
+            self.thinking_toggle.setText(tr("Validação pelo Guardian ao concluir"))
+            self.status_label.setText(tr("Aguardando resposta do modelo..."))
+            self.status_label.setToolTip("")
         self.send_button.setEnabled(False)
         self.abort_button.setEnabled(True)
         self.abort_button.show()
         self.generating_chat_id = chat_id
         self.refresh_continue_button()
+        self.mascot.state("thinking")
         self.worker_thread.start()
+        return True
 
     def abort_generation(self):
         if self.worker is None:
@@ -2851,26 +3076,18 @@ class MainWindow(QMainWindow):
         self.status_label.setText(tr("Interrompendo a geração..."))
         self.worker.cancel()
 
-    def receive_chunk(self, chunk: str):
-        if self.generating_chat_id != self.chat_id:
-            return
-        cursor = self.messages_edit.textCursor()
-        cursor.movePosition(cursor.MoveOperation.End)
-        cursor.insertText(chunk)
-        self.messages_edit.setTextCursor(cursor)
-        self.messages_edit.ensureCursorVisible()
+    def record_chat_guardian_result(self, disposition):
+        self.guardian_event.emit(disposition)
+        self.guardian_notice = {"corrected": NOTICE, "local": LOCAL_NOTICE}.get(disposition, "")
 
-    def receive_thinking(self, chunk: str):
-        if self.generating_chat_id != self.chat_id:
-            return
-        if not self.thinking_toggle.isChecked():
-            self.thinking_toggle.setChecked(True)
-        self.thinking_toggle.setText(tr("Pensamento do modelo (em tempo real)"))
-        cursor = self.thinking_edit.textCursor()
-        cursor.movePosition(cursor.MoveOperation.End)
-        cursor.insertText(chunk)
-        self.thinking_edit.setTextCursor(cursor)
-        self.thinking_edit.ensureCursorVisible()
+    def finish_guardian_blocked(self):
+        if self.remote_generation and self.mobile:
+            self.mobile.outcome("blocked")
+        self.mascot.state("idle")
+        if self.chat_id == self.generating_chat_id and self.chat_id is not None:
+            self.render_current_chat()
+            self.status_label.setText(tr(FALLBACK))
+        self.cleanup_worker()
 
     def show_thinking_retry(self, reason: str):
         if self.generating_chat_id != self.chat_id:
@@ -2891,22 +3108,28 @@ class MainWindow(QMainWindow):
         answer: str,
         thinking: str,
         interrupted: bool,
-    ) -> str:
+    ) -> str | None:
         if self.regenerating_message_id is not None:
             if answer.strip() and not interrupted:
-                self.database.update_message(
+                updated = self.database.update_message(
                     self.regenerating_message_id, answer, thinking, interrupted=False,
+                    expected_revision=self.generation_revision,
                 )
+                if not updated:
+                    return None
             return answer
         if self.continuing_message_id is None:
             if answer or thinking:
-                self.database.add_message(
+                saved = self.database.add_message(
                     chat_id,
                     "assistant",
                     answer,
                     thinking=thinking,
                     interrupted=interrupted,
+                    expected_revision=self.generation_revision,
                 )
+                if saved is None:
+                    return None
             return answer
 
         message = next(
@@ -2918,7 +3141,7 @@ class MainWindow(QMainWindow):
             None,
         )
         if message is None:
-            raise RuntimeError("A resposta interrompida não existe mais.")
+            return None
         previous_answer = message["content"]
         separator = (
             "\n"
@@ -2940,15 +3163,15 @@ class MainWindow(QMainWindow):
             combined_answer,
             combined_thinking,
             interrupted,
+            expected_revision=self.generation_revision,
         )
-        if not updated:
-            raise RuntimeError("Não foi possível atualizar a resposta interrompida.")
-        return combined_answer
+        return combined_answer if updated else None
 
     def finish_response(self, answer: str, thinking: str):
         chat_id = self.generating_chat_id
         continuing = self.continuing_message_id is not None
         has_answer = bool(answer.strip())
+        self.mascot.state("celebrate" if has_answer else "tilt")
         if has_answer and supports_desktop_tools() and self.pending_generation_metrics is not None:
             model, latency, rate, _ = self.pending_generation_metrics
             self.sample_generation_vram()
@@ -2963,14 +3186,23 @@ class MainWindow(QMainWindow):
             )
             self.status_label.setText("")
         if chat_id == self.chat_id and chat_id is not None:
+            self.thinking_toggle.setChecked(bool(thinking))
             self.render_current_chat(keep_thinking_open=True)
+            if self.guardian_notice:
+                self.status_label.setText(tr(self.guardian_notice))
+        if complete_answer is None:
+            self.status_label.setText(tr("A conversa mudou durante a geração. A resposta foi descartada."))
+            if self.remote_generation and self.mobile:
+                self.mobile.outcome("stale")
+            self.cleanup_worker()
+            return
         if (
             has_answer
             and chat_id == self.chat_id
             and self.voice_settings["auto_read"] == "1"
         ):
             self.speak_text(complete_answer)
-        if not has_answer:
+        if not has_answer and self.pending_context_reset is None:
             self.status_label.setText(tr("O modelo terminou sem retornar texto."))
             if thinking:
                 details = (
@@ -2979,7 +3211,10 @@ class MainWindow(QMainWindow):
                 )
             else:
                 details = "O modelo nao retornou texto."
-            QMessageBox.warning(self, tr("Resposta vazia"), details)
+            if not self.remote_generation:
+                QMessageBox.warning(self, tr("Resposta vazia"), details)
+        if self.remote_generation and self.mobile:
+            self.mobile.outcome("ready" if has_answer else "failed")
         self.cleanup_worker()
 
     def save_interrupted_response(self, answer: str, thinking: str) -> bool:
@@ -2991,13 +3226,17 @@ class MainWindow(QMainWindow):
             and bool(answer.strip() or thinking.strip())
         )
         if chat_id is not None and (saved_partial or continuing):
-            self.save_response(chat_id, answer, thinking, interrupted=True)
+            stored = self.save_response(chat_id, answer, thinking, interrupted=True)
+            saved_partial = saved_partial and stored is not None
         if chat_id == self.chat_id and chat_id is not None:
             self.render_current_chat(keep_thinking_open=True)
         return saved_partial
 
     def finish_cancelled(self, answer: str, thinking: str, reason: str):
+        self.mascot.state("idle")
         self.save_interrupted_response(answer, thinking)
+        if self.remote_generation and self.mobile:
+            self.mobile.outcome("cancelled")
         status = {
             "repetition": "A geração parou porque o pensamento entrou em repetição.",
             "thinking_limit": "A geração parou porque o pensamento atingiu o limite.",
@@ -3007,8 +3246,15 @@ class MainWindow(QMainWindow):
         self.cleanup_worker()
 
     def fail_response(self, message: str, answer: str, thinking: str):
+        self.mascot.state("tilt")
         saved_partial = self.save_interrupted_response(answer, thinking)
+        resetting = self.pending_context_reset is not None
+        remote = self.remote_generation
+        if remote and self.mobile:
+            self.mobile.outcome("failed")
         self.cleanup_worker()
+        if resetting:
+            return
         if saved_partial:
             self.status_label.setText(
                 tr("A geração falhou. O trecho recebido foi salvo e pode ser retomado.")
@@ -3016,7 +3262,8 @@ class MainWindow(QMainWindow):
             self.status_label.setToolTip(message)
         else:
             self.status_label.setText(tr("Falha ao gerar resposta."))
-            QMessageBox.warning(self, tr("Erro"), message)
+            if not remote:
+                QMessageBox.warning(self, tr("Erro"), message)
 
     def cleanup_worker(self):
         self.vram_sampler.stop()
@@ -3028,17 +3275,32 @@ class MainWindow(QMainWindow):
             self.worker_thread.wait()
         self.worker_thread = None
         self.worker = None
+        self.remote_generation = False
         self.generating_chat_id = None
+        self.generation_revision = None
         self.continuing_message_id = None
         self.regenerating_message_id = None
         self.send_button.setEnabled(True)
         self.abort_button.setEnabled(False)
         self.abort_button.hide()
         self.refresh_continue_button()
+        pending, self.pending_context_reset = self.pending_context_reset, None
+        if pending is not None:
+            self.apply_context_reset(*pending)
+            if self.close_after_context_reset:
+                self.close_after_context_reset = False
+                QTimer.singleShot(0, self.close)
 
     def closeEvent(self, event):
+        if self.pending_context_reset is not None:
+            self.close_after_context_reset = True
+            event.ignore()
+            return
+        if self.mobile:
+            self.mobile.stop()
         self.stop_speech()
         self.cleanup_worker()
+        self.mascot.release()
         self.clear_pending_images()
         self.save_current_draft()
         self.database.close()
@@ -3058,8 +3320,10 @@ def main():
     if is_windows():
         app.setWindowIcon(QIcon(str(windows_app_icon())))
     configure_language(app, saved_language())
-    window = MainWindow(initial_chat_id=args.chat_id)
+    window = MainWindow(initial_chat_id=args.chat_id, show_startup=True)
     window.show()
+    if window.startup_splash is not None:
+        window.startup_splash.finish(window)
     sys.exit(app.exec())
 
 

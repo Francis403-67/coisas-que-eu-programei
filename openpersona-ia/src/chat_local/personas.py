@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from chat_local.appearance import ThemedDialog
 from chat_local.i18n import tr
 from chat_local.database import Database
+from chat_local.mascot import official_persona
 
 
 class PersonaLibrary(ThemedDialog):
@@ -78,6 +79,10 @@ class PersonaLibrary(ThemedDialog):
             self.templates.addItem(item)
             if template["id"] == selected_id:
                 self.templates.setCurrentItem(item)
+        if self.database.get_mascot_settings().visible:
+            official = QListWidgetItem(tr("Persona 67 (oficial)"))
+            official.setData(Qt.ItemDataRole.UserRole, official_persona())
+            self.templates.addItem(official)
         if self.templates.currentItem() is None and self.templates.count():
             self.templates.setCurrentRow(0)
         self.update_selection()
@@ -85,9 +90,12 @@ class PersonaLibrary(ThemedDialog):
     def update_selection(self, *_):
         template = self.selected_template()
         self.start.setEnabled(template is not None)
-        self.manage.setEnabled(template is not None)
+        self.manage.setEnabled(template is not None and not template.get("official"))
         if template is None:
             self.details.setText(tr("Salve a persona de um chat para reutilizá-la em novas conversas."))
+            return
+        if template.get("official"):
+            self.details.setText(tr("Mascote oficial. Escolha um modelo instalado ao abrir a conversa."))
             return
         settings = template["settings"]
         prompt = settings["system_prompt"]

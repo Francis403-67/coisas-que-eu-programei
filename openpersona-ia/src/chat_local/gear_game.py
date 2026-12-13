@@ -4,6 +4,7 @@ from PySide6.QtCore import QThread, Qt
 from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout
 
 from chat_local.game_style import difficulty_selector, style_game
+from chat_local.guardian import guarded_reply
 from chat_local.i18n import tr
 from chat_local.ollama import OllamaClient, OllamaError
 
@@ -163,10 +164,10 @@ class GearMoveRequest(QThread):
             {"role": "user", "content": self.prompt},
         ]
         try:
-            chunks = self.client.stream_chat_events(
-                self.model, messages, 0.1, think=False, timeout=30, reply_tokens=32,
+            choice = guarded_reply(
+                self.client, self.model, messages, 0.1, think=False, timeout=30, reply_tokens=32,
             )
-            self.choice = "".join(text for kind, text in chunks if kind == "content").strip().upper()
+            self.choice = (choice or "").upper()
         except (OllamaError, OSError, ValueError, TypeError, AttributeError):
             self.choice = ""
 

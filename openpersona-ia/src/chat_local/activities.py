@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from chat_local.appearance import ThemedDialog
 from chat_local.i18n import tr
+from chat_local.guardian import FALLBACK, NOTICE, GuardianTurn, violates_policy
 
 
 class ModelActivity(ThemedDialog):
@@ -162,22 +163,29 @@ class ModelActivity(ThemedDialog):
                 'Generate 3 study questions based on the text. Use its language. Return JSON '
                 '{"cards":[{"question":"...","answer":"..."}]} with concise explanations.'})
             payload["format"] = "json"
-        enabled, context, limit = self.parent().database.get_light_mode()
-        if enabled:
+        limits = self.parent().generation_limits(name, use_profile=False)
+        if limits:
+            context, limit = limits
             payload["options"] = {"num_ctx": context, "num_predict": limit}
+        turn = GuardianTurn(messages, self.parent().guardian_event.emit)
+        self.send_attempt(index, text, payload, turn)
+        if self.study:
+            self.refresh_review()
+
+    def send_attempt(self, index, text, payload, turn):
+        payload["messages"] = turn.request_messages()
         request = QNetworkRequest(QUrl(self.parent().ollama.base_url + "/api/chat"))
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
         request.setTransferTimeout(300000)
         self.reply = self.network.post(request, QByteArray(json.dumps(payload).encode()))
-        self.reply.finished.connect(lambda: self.receive(index, text))
-        if self.study:
-            self.refresh_review()
+        self.reply.finished.connect(lambda: self.receive(index, text, payload, turn))
 
-    def receive(self, index, text):
+    def receive(self, index, text, payload, turn):
         reply = self.reply
         self.reply = None
         if reply is None:
             return
+        outcome = ""
         try:
             body = bytes(reply.readAll())
             if reply.error() != QNetworkReply.NetworkError.NoError:
@@ -189,7 +197,13 @@ class ModelActivity(ThemedDialog):
             content = json.loads(body)["message"]["content"]
             if not isinstance(content, str) or not content.strip():
                 raise ValueError(tr("Resposta vazia"))
-            if self.study:
+            outcome = turn.review(content, structured=self.study)
+            if outcome == "retry":
+                self.send_attempt(index, text, payload, turn)
+                return
+            if outcome == "blocked":
+                self.outputs[index].setPlainText(tr(FALLBACK))
+            elif self.study:
                 cards = json.loads(content)["cards"]
                 if not isinstance(cards, list) or not cards or not all(
                     isinstance(c, dict) and all(isinstance(c.get(k), str) and c[k].strip()
@@ -205,13 +219,23 @@ class ModelActivity(ThemedDialog):
                     self.outputs[index].setReadOnly(False)
                     self.use_summary.setEnabled(True)
         except (ValueError, KeyError, TypeError) as exc:
-            self.outputs[index].setPlainText(tr("Falha ao gerar resposta.") + " " + str(exc))
+            if turn.corrective:
+                outcome = "blocked"
+                turn.report("blocked")
+                self.outputs[index].setPlainText(tr(FALLBACK))
+            else:
+                detail = str(exc)
+                self.outputs[index].setPlainText(tr("Falha ao gerar resposta.") +
+                                                 ("" if violates_policy(detail) else " " + detail))
         finally:
             reply.deleteLater()
         if index + 1 < len(self.models):
             self.ask(index + 1, text)
             return
-        self.status.clear()
+        if turn.corrective:
+            self.status.setText(tr(NOTICE) if outcome == "allowed" else tr(FALLBACK))
+        else:
+            self.status.clear()
         if self.study:
             self.refresh_review()
         self.restore_controls()

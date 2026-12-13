@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#24213a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>OpenPersona Mobile</title>
+<link rel="manifest" href="/web/manifest.webmanifest">
+<link rel="icon" href="/web/icon-192.png">
+<link rel="apple-touch-icon" href="/web/icon-192.png">
+<link rel="stylesheet" href="/web/style.css">
+<script src="/web/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a href="/" class="brand"><img src="/web/icon-192.png" alt="" width="32" height="32"><strong>OpenPersona <span>Mobile</span></strong></a>
+  <span id="connection" class="connection" role="status"></span>
+</header>
+<main>
+  <section id="pairing" class="center card">
+    <h1 data-t="pairTitle"></h1>
+    <p data-t="pairIntro"></p>
+    <p id="httpNotice" class="warning" data-t="http" hidden></p>
+    <form id="pairForm">
+      <label><span data-t="device"></span><input name="device" autocomplete="off" maxlength="55"></label>
+      <label><span data-t="code"></span><input name="code" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" required autocomplete="off"></label>
+      <button class="primary" data-t="pair"></button>
+    </form>
+    <p id="pairStatus" role="status"></p>
+    <button id="pairBack" data-t="back" hidden></button>
+    <label><span data-t="language"></span><select id="firstLanguage" class="language"></select></label>
+  </section>
+  <section id="workspace" hidden>
+    <aside id="sidebar" class="card">
+      <div class="sectionHead"><h1 data-t="chats"></h1><button class="primary" id="newChat" data-t="newChat"></button></div>
+      <input id="search" type="search" maxlength="120" data-placeholder="search" data-label="search">
+      <ul id="chats"></ul><button id="moreChats" data-t="more" hidden></button>
+    </aside>
+    <section id="conversation" class="card">
+      <div id="empty">
+        <img id="mascot" alt="Persona 67" loading="lazy" width="120" height="120" hidden>
+        <h1 data-t="empty"></h1>
+        <button id="mascotChat" class="primary" data-t="mascotChat" hidden></button>
+      </div>
+      <div id="chatPane" hidden>
+        <div class="sectionHead">
+          <div><h1 id="chatTitle"></h1><div id="generation" role="status"></div></div>
+          <button id="chatMenu" data-t="chatActions"></button>
+        </div>
+        <div id="messages" role="log" aria-live="polite"></div>
+        <form id="composer">
+          <textarea id="prompt" rows="2" maxlength="16000" data-placeholder="prompt" data-label="prompt"></textarea>
+          <div class="bar">
+            <label class="fileButton"><input id="upload" type="file" accept="image/png,image/jpeg,image/webp,.txt,.md,.markdown" multiple><span data-t="attach"></span></label>
+            <span id="fileCount"></span>
+            <button id="stop" type="button" data-t="stop" hidden></button>
+            <button class="primary" type="submit" data-t="send"></button>
+          </div>
+        </form>
+      </div>
+    </section>
+    <section id="personas" class="card" hidden>
+      <div class="sectionHead"><h1 data-t="personas"></h1><button id="newPersona" class="primary" data-t="newPersona"></button></div>
+      <ul id="personaList"></ul>
+    </section>
+    <section id="games" class="card" hidden>
+      <h1 data-t="games"></h1>
+      <div class="bar"><label><span data-t="model"></span><select id="chessModel"></select></label><button id="newGame" class="primary" data-t="newGame"></button></div>
+      <p id="chessStatus" role="status"></p>
+      <div id="board" hidden></div>
+      <button id="retryChess" data-t="retry" hidden></button>
+      <p data-t="desktopGames"></p>
+    </section>
+    <section id="settings" class="card" hidden>
+      <h1 data-t="settings"></h1>
+      <label><span data-t="language"></span><select id="language" class="language"></select></label>
+      <label><span data-t="theme"></span><select id="theme"></select></label>
+      <details>
+        <summary data-t="extras"></summary>
+        <label class="check"><input id="showMascot" type="checkbox"><span data-t="showMascot"></span></label>
+        <label class="check"><input id="motion" type="checkbox"><span data-t="motion"></span></label>
+      </details>
+      <p id="modelsInfo"></p><p data-t="admin"></p>
+      <button id="logout" data-t="logout"></button>
+    </section>
+  </section>
+</main>
+<nav id="nav" class="bottom" hidden>
+  <button data-nav="chats" data-t="chats"></button><button data-nav="conversation" data-t="conversation"></button>
+  <button data-nav="personas" data-t="personas"></button><button data-nav="games" data-t="games"></button>
+  <button data-nav="settings" data-t="settings"></button>
+</nav>
+<dialog id="dialog"><form id="dialogForm" method="dialog">
+  <h2 id="dialogTitle"></h2><div id="fields"></div>
+  <p id="dialogStatus" role="status"></p>
+  <div class="bar"><button value="cancel" formnovalidate data-t="cancel"></button>
+  <button value="apply" class="primary" id="apply" data-t="apply"></button></div>
+</form></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

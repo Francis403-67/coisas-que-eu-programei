@@ -298,7 +298,7 @@ class ThemedDialog(QDialog):
 class AppearanceDialog(ThemedDialog):
     preview_changed = Signal(dict)
 
-    def __init__(self, parent, settings: dict[str, str]):
+    def __init__(self, parent, settings: dict[str, str], *, mascot_preferences=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Personalizar aparência"))
         self.resize(510, 310)
@@ -348,6 +348,14 @@ class AppearanceDialog(ThemedDialog):
         ])
         self.background_opacity = self.number(background, tr("Opacidade da imagem"), 0, 100, "%")
         tabs.addTab(background_tab, tr("Imagem de fundo"))
+
+        if mascot_preferences is not None:
+            extras_tab = QWidget()
+            extras = QFormLayout(extras_tab)
+            mascot = QPushButton(tr("Preferências do mascote"))
+            mascot.clicked.connect(lambda: mascot_preferences())
+            extras.addRow(mascot)
+            tabs.addTab(extras_tab, tr("Complementos"))
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel

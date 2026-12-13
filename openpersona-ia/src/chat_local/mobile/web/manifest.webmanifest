@@ -1,0 +1,10 @@
+{
+  "id": "/",
+  "name": "OpenPersona Mobile",
+  "short_name": "OpenPersona",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#24213a",
+  "theme_color": "#24213a",
+  "icons": [{"src":"/web/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/web/icon-512.png","sizes":"512x512","type":"image/png"}]
+}

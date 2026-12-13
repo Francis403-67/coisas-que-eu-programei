@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from chat_local.i18n import tr
+
 
 def attachment_display_name(path: str) -> str:
     name = Path(path).name
@@ -20,6 +22,9 @@ def format_chat_export(
 ) -> str:
     lines = [f"# {title}", ""] if markdown else [title, "=" * len(title), ""]
     for message in messages:
+        if message.get("context_reset"):
+            lines.extend((tr("Contexto da persona reiniciado."), ""))
+            continue
         role = message["role"]
         label = "Você" if role == "user" else "IA"
         if role == "assistant" and message.get("interrupted"):

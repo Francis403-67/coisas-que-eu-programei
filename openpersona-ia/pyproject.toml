@@ -7,6 +7,8 @@ dependencies = [
     "PySide6>=6.8; sys_platform != 'win32'",
     "PySide6>=6.8,<6.13; sys_platform == 'win32'",
     "Chessnut>=0.4.1,<0.5",
+    "Flask>=3.1,<4",
+    "qrcode>=8,<9",
 ]
 
 [project.optional-dependencies]
@@ -17,7 +19,7 @@ build = ["pyinstaller>=6.12,<7"]
 openpersona-ia = "chat_local.app:main"
 
 [tool.setuptools.package-data]
-chat_local = ["assets/*.ico"]
+chat_local = ["assets/*.ico", "assets/Persona67.glb", "assets/persona67.png", "mobile/web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

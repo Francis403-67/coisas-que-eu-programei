@@ -1,6 +1,7 @@
 import base64
 import os
 import time
+from threading import Event
 import json
 from pathlib import Path
 
@@ -762,6 +763,7 @@ def test_missing_preferred_model_opens_manager_and_retries(monkeypatch):
 def test_abort_generation_saves_partial_thinking(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     warnings = []
+    thinking_received = Event()
 
     class SlowOllama:
         def list_models(self):
@@ -771,6 +773,7 @@ def test_abort_generation_saves_partial_thinking(tmp_path, monkeypatch):
             self, model, messages, temperature, cancel_event=None, think=None
         ):
             yield "thinking", "Analisando parcialmente."
+            thinking_received.set()
             cancel_event.wait(timeout=5)
             if not cancel_event.is_set():
                 yield "content", "Resposta completa."
@@ -796,10 +799,11 @@ def test_abort_generation_saves_partial_thinking(tmp_path, monkeypatch):
         window.send_message()
 
         deadline = time.monotonic() + 2
-        while not window.thinking_edit.toPlainText() and time.monotonic() < deadline:
+        while not thinking_received.is_set() and time.monotonic() < deadline:
             app.processEvents()
             time.sleep(0.01)
-        assert window.thinking_edit.toPlainText() == "Analisando parcialmente."
+        assert thinking_received.is_set()
+        assert not window.thinking_edit.toPlainText()
         assert not window.abort_button.isHidden()
 
         window.abort_generation()

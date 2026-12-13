@@ -1,9 +1,11 @@
 import base64
 import json
 import sqlite3
+from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
+from chat_local.adaptive import AdaptivePreferences
 from chat_local.database import APPEARANCE_OPTIONS, DEFAULT_APPEARANCE_SETTINGS, DEFAULT_VOICE_SETTINGS, Database
 from chat_local.export import attachment_display_name
 from chat_local.platform_support import is_windows, portable_filename
@@ -63,6 +65,7 @@ def create_backup(database: Database) -> dict:
             "background": background,
             "voice": database.get_voice_settings(),
             "simple_mode": database.get_simple_mode(),
+            "adaptive": asdict(database.get_adaptive_preferences()),
         },
     }
 
@@ -93,11 +96,14 @@ def _validated_preferences(source: dict) -> dict:
         or not 0 <= float(voice["volume"]) <= 1
     ):
         raise ValueError("As preferências do backup estão fora dos limites aceitos.")
-    return {
+    preferences = {
         "appearance": {key: appearance[key] for key in appearance_keys},
         "voice": {key: voice[key] for key in DEFAULT_VOICE_SETTINGS},
         "simple_mode": source["simple_mode"],
     }
+    if "adaptive" in source:
+        preferences["adaptive"] = asdict(AdaptivePreferences.from_dict(source["adaptive"]))
+    return preferences
 
 
 def _validated_persona(entry: dict) -> dict:
@@ -118,6 +124,11 @@ def _validated_persona(entry: dict) -> dict:
         fast_mode=bool(settings.get("fast_mode", False)),
         block_repetitive_thinking=bool(settings.get("block_repetitive_thinking", True)),
     )
+    profile = settings.get("mobile_profile")
+    if isinstance(profile, dict) and all(
+        isinstance(profile.get(key), str) and len(profile[key]) <= 2500 for key in ("personality", "behavior", "style")
+    ):
+        result["mobile_profile"] = {key: profile[key] for key in ("personality", "behavior", "style")}
     return {"name": entry["name"], "settings": result}
 
 
@@ -220,6 +231,8 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
             if not isinstance(images, list) or any(image is None for image in images):
                 raise ValueError("A lista de imagens de uma mensagem está inválida.")
             image_paths = [restore_asset(image, "imagem.png") for image in images]
+            context_reset = int(role == "system" and not content and not images
+                                and source_message.get("context_reset") in (True, 1))
             interrupted = int(bool(source_message.get("interrupted", False)))
             pinned = int(role == "assistant" and not interrupted and bool(content.strip())
                          and source_message.get("pinned") in (True, 1))
@@ -230,6 +243,7 @@ def import_backup(database: Database, backup: dict, attachments_dir: Path) -> in
                     "image_paths": image_paths,
                     "thinking": str(source_message.get("thinking", "")),
                     "interrupted": interrupted,
+                    "context_reset": context_reset,
                     "pinned": pinned,
                     "pin_note": str(source_message.get("pin_note", "")) if pinned else "",
                     "created_at": str(source_message.get("created_at", "")),

@@ -152,6 +152,24 @@ Buscar conversas...|Search chats…|チャットを検索…
 + Novo chat|+ New chat|＋ 新しいチャット
 Novo chat|New chat|新しいチャット
 Conversa|Chat|チャット
+Reiniciar comportamento|Reset persona behavior|ペルソナの振る舞いをリセット
+Reiniciar contexto|Reset context|コンテキストをリセット
+A próxima geração começará com as instruções da persona e contexto novo. As mensagens antigas continuarão no histórico.|The next reply will use the persona's instructions in a fresh context. Earlier messages will remain in the history.|次の回答はペルソナの指示と新しいコンテキストで始まります。以前のメッセージは履歴に残ります。
+Apagar a memória persistente de todos os chats vinculados à persona|Clear persistent memory for all chats linked to this persona|このペルソナに紐づく全チャットの永続メモリを消去する
+Contexto da persona reiniciado.|Persona context reset.|ペルソナのコンテキストをリセットしました。
+Interrompendo a geração para reiniciar o contexto…|Stopping generation to reset the context…|コンテキストをリセットするため生成を停止しています…
+Não foi possível reiniciar o contexto.|Could not reset the context.|コンテキストをリセットできませんでした。
+Ações ▾|Actions ▾|操作 ▾
+Excluir mensagem|Delete message|メッセージを削除
+Mensagens a excluir|Messages to delete|削除するメッセージ
+Excluir somente esta mensagem|Delete this message only|このメッセージのみ削除
+Excluir esta mensagem e todas as posteriores|Delete this message and all later messages|このメッセージと以降のメッセージを削除
+Limpar todas as mensagens da conversa|Clear all messages in this chat|このチャットの全メッセージを消去
+Escolha as mensagens para excluir. A persona será preservada. Backups já exportados conservam os dados anteriores.|Choose which messages to delete. The persona is kept. Previously exported backups retain the earlier data.|削除するメッセージを選んでください。ペルソナは保持されます。エクスポート済みのバックアップには以前のデータが残ります。
+Aguarde ou pare a geração antes de excluir mensagens.|Wait for generation to finish or stop it before deleting messages.|メッセージを削除するには、生成の終了を待つか停止してください。
+Não foi possível excluir as mensagens.|Could not delete the messages.|メッセージを削除できませんでした。
+Mensagens excluídas da conversa.|Messages deleted from the chat.|チャットからメッセージを削除しました。
+A conversa mudou durante a geração. A resposta foi descartada.|The chat changed during generation. The reply was discarded.|生成中にチャットが変更されたため、回答を破棄しました。
 Renomear chat|Rename chat|チャット名を変更
 Renomear conversa|Rename chat|チャット名を変更
 Nome da conversa:|Chat name:|チャット名：
@@ -574,6 +592,27 @@ Tentar de novo|Try again|もう一度試す
 Fácil usa só as peças da solução. Normal e Difícil acrescentam caminhos sem saída.|Easy uses only the pieces needed to solve the puzzle. Normal and Hard add dead ends.|かんたんでは解答に必要な部品のみを使います。ふつうとむずかしいでは行き止まりのルートが追加されます。
 Modelo para os jogos|Game model|ゲーム用モデル
 Desempenho|Performance|パフォーマンス
+Automático|Automatic|自動
+Econômico|Economy|省メモリ
+Equilibrado|Balanced|バランス
+Recomendado|Recommended|推奨
+Aplicar|Apply|適用
+Sistema operacional|Operating system|オペレーティングシステム
+Processador|Processor|プロセッサ
+Memória RAM|RAM|メインメモリ
+Placas de vídeo e VRAM|Graphics adapters and VRAM|GPUとビデオメモリ
+Modelos instalados|Installed models|インストール済みモデル
+Modelo recomendado|Recommended model|推奨モデル
+Ativar OpenPersona Adaptive|Enable OpenPersona Adaptive|OpenPersona Adaptiveを有効にする
+Modo de desempenho|Performance mode|パフォーマンスモード
+Configurações recomendadas|Recommended settings|推奨設定
+{used} em uso · {available} livres · {total} no total|{used} used · {available} available · {total} total|使用中 {used} · 空き {available} · 合計 {total}
+{cpu} · {cores} núcleos · {threads} processadores lógicos|{cpu} · {cores} cores · {threads} logical processors|{cpu} · {cores}コア · {threads}論理プロセッサ
+{mode} · contexto {context} tokens · resposta {reply} tokens|{mode} · context {context} tokens · reply {reply} tokens|{mode} · コンテキスト {context}トークン · 回答 {reply}トークン
+Detectando hardware e modelos…|Detecting hardware and models…|ハードウェアとモデルを検出中…
+Pouca memória livre para este modelo. O Adaptive usará limites mínimos.|Low free memory for this model. Adaptive will use minimum limits.|このモデルに使えるメモリが少ないため、Adaptiveは最小の上限を使用します。
+O modo leve e o perfil do modelo limitam as recomendações quando configurados.|Light mode and the model profile cap recommendations when configured.|軽量モードとモデルプロファイルが設定されている場合は、その上限が適用されます。
+Aguarde a geração terminar antes de aplicar o Adaptive.|Wait for generation to finish before applying Adaptive settings.|生成が終わってからAdaptiveの設定を適用してください。
 Pesquisa e escrita|Research and writing|調査と執筆
 Liberar memória|Free memory|メモリを解放
 Histórico de desempenho|Performance history|パフォーマンス履歴
@@ -637,6 +676,232 @@ Abra um PDF com texto e digite uma pergunta.|Open a PDF with text and enter a qu
 Página {number}|Page {number}|{number}ページ
 O modelo não citou trechos.|The model did not cite any passages.|モデルは箇所を引用しませんでした。
 Jogo da Velha|Tic-tac-toe|三目並べ
+OpenPersona Society|OpenPersona Society|OpenPersona Society
+Observe ou administre uma sociedade com habitantes locais.|Observe or manage a city of local residents.|住民が暮らす街を観察・運営しましょう。
+Não foi possível abrir as sociedades salvas.|Saved societies could not be opened.|保存した社会を開けませんでした。
+Simulador de Sociedade|Society simulator|社会シミュレーター
+Observador|Observer|観察者
+Prefeito|Mayor|市長
+Modo livre|Sandbox|サンドボックス
+Avançado|Advanced|高頻度
+Casa|Home|住宅
+Fazenda|Farm|農場
+Mercado|Market|市場
+Hospital|Hospital|病院
+Escola|School|学校
+Prefeitura|City hall|市役所
+Parque|Park|公園
+Biblioteca|Library|図書館
+Fábrica|Factory|工場
+Centro de pesquisa|Research center|研究所
+Agricultor|Farmer|農家
+Comerciante|Merchant|商人
+Médico|Doctor|医師
+Construtor|Builder|建設作業員
+Trabalhador|Worker|労働者
+Pesquisador|Researcher|研究者
+Administrador|Administrator|行政職員
+Desempregado|Unemployed|無職
+Curioso|Curious|好奇心旺盛
+Cooperativo|Cooperative|協力的
+Prático|Practical|実務的
+Reservado|Reserved|控えめ
+Aprender|Learn|学ぶ
+Economizar|Save money|節約する
+Ajudar a comunidade|Help the community|地域を助ける
+Cuidar da saúde|Look after health|健康を守る
+Agricultura|Agriculture|農業
+Energia|Energy|エネルギー
+Medicina|Medicine|医療
+Educação|Education|教育
+Produção industrial|Industrial production|工業生産
+Reduzir impostos|Lower taxes|減税する
+Aumentar impostos|Raise taxes|増税する
+Alimentos|Food|食料
+Produtos|Goods|商品
+Tesouro municipal|City treasury|市の財庫
+Disponível|Available|空き
+Descansar|Rest|休む
+Comer|Eat|食べる
+Trabalhar|Work|働く
+Comprar alimento|Buy food|食料を買う
+Comprar produto|Buy goods|商品を買う
+Consumir produto|Use goods|商品を使う
+Vender|Sell|売る
+Conversar|Talk|話す
+Ajudar|Help|助ける
+Estudar|Study|勉強する
+Visitar|Visit|訪れる
+Buscar atendimento|Seek care|診察を受ける
+Procurar emprego|Look for work|仕事を探す
+Abrir um mercado|Open a market|市場を開く
+Apresentar proposta|Submit a proposal|提案を出す
+Votar a favor|Vote in favor|賛成票を投じる
+Votar contra|Vote against|反対票を投じる
+Atender às necessidades|Meet needs|必要を満たす
+Repor estoque|Restock|在庫を補充する
+Participar da votação|Take part in the vote|投票に参加する
+Escassez de alimentos|Food shortage|食料不足
+Crescimento econômico|Economic growth|経済成長
+Desemprego|Unemployment|失業
+Festival|Festival|祭り
+Descoberta científica|Scientific discovery|科学的発見
+Problema de infraestrutura|Infrastructure problem|インフラの問題
+Doação|Donation|寄付
+Chegada de moradores|New residents arrive|新しい住民が到着
+Migração|Migration|移住
+Tempestade|Storm|嵐
+Falta de energia|Power outage|停電
+População|Population|人口
+Felicidade|Happiness|幸福度
+Saúde|Health|健康
+Emprego|Employment|雇用
+Dinheiro em circulação|Money in circulation|流通資金
+Preço dos alimentos|Food price|食料価格
+Preço dos produtos|Goods price|商品価格
+Tecnologia|Technology|技術
+Produção de alimentos|Food production|食料生産
+Cidade fundada · {0}|City founded · {0}|街の設立 · {0}
+Construção concluída · {0}|Building completed · {0}|建設完了 · {0}
+Novo morador · {0}|New resident · {0}|新しい住民 · {0}
+{0} mudou de cidade.|{0} moved away.|{0}は街を離れました。
+Eleição municipal · {0} assume o mandato.|City election · {0} takes office.|市長選挙 · {0}が就任しました。
+Proposta apresentada · {0}|Proposal submitted · {0}|提案を提出 · {0}
+Proposta aprovada · {0}|Proposal passed · {0}|提案が可決 · {0}
+Proposta rejeitada · {0}|Proposal rejected · {0}|提案が否決 · {0}
+Melhoria pesquisada · {0}|Research completed · {0}|研究完了 · {0}
+{0} e {1} conversaram sobre {2}.|{0} and {1} talked about {2}.|{0}と{1}は{2}について話しました。
+{0} · {1}|{0} · {1}|{0} · {1}
+Novo emprego · {0}|New job · {0}|新しい職業 · {0}
+Decisão da IA · {0} · {1}|AI decision · {0} · {1}|AIの判断 · {0} · {1}
+Comprou · {0}|Bought · {0}|購入 · {0}
+Vendeu · {0}|Sold · {0}|売却 · {0}
+Ajudou {0}.|Helped {0}.|{0}を助けました。
+Conversou com {0}.|Spoke with {0}.|{0}と話しました。
+Atividade concluída · {0}|Activity completed · {0}|活動完了 · {0}
+Nova sociedade|New society|新しい社会
+Somente regras locais|Local rules only|ローカルルールのみ
+Desativado|Off|無効
+Habitantes gerados|Generated residents|自動生成した住民
+Usar as personas salvas|Use saved personas|保存済みペルソナを使う
+Nome da cidade|City name|街の名前
+Habitantes iniciais|Starting residents|初期住民数
+Dinheiro inicial|Starting money|初期資金
+Modelo do Ollama|Ollama model|Ollamaモデル
+Modo de jogo|Game mode|ゲームモード
+Processamento da IA|AI processing|AIの処理頻度
+Intervalo de IA (turnos)|AI interval (turns)|AIの間隔（ターン）
+Semente do mundo|World seed|ワールドシード
+Autossalvar (dias)|Autosave (days)|自動保存（日）
+Personas da sociedade|Society personas|社会のペルソナ
+Criar cidade|Create city|街を作る
+Mapa da cidade|City map|街の地図
+Crie ou carregue uma sociedade.|Create or load a society.|社会を作成するか、読み込んでください。
+Gráfico histórico|Historical chart|履歴グラフ
+Aguardando o primeiro dia.|Waiting for the first day.|初日を待っています。
+Dias {first}–{last}|Days {first}–{last}|{first}日目から{last}日目
+Habitantes|Residents|住民
+Construções|Buildings|建物
+Construir no local|Build here|ここに建てる
+Definir imposto|Set tax|税率を設定
+Investir em tecnologia|Invest in technology|技術に投資する
+Ações do modo livre|Sandbox actions|サンドボックス操作
+Adicionar habitante|Add resident|住民を追加
+Ajustar recursos|Adjust resources|資源を調整
+Criar acontecimento|Trigger event|イベントを起こす
+Administração|Administration|行政
+Acontecimentos|Events|イベント
+Indicador|Indicator|指標
+Estatísticas|Statistics|統計
+Iniciar|Start|開始
+Pausar|Pause|一時停止
+Cancelar decisão|Cancel decision|判断をキャンセル
+Carregar|Load|読み込む
+Gerenciar partidas|Manage saves|セーブを管理
+Renomear partida|Rename save|セーブ名を変更
+Excluir partida|Delete save|セーブを削除
+Exportar sociedade|Export society|社会をエクスポート
+Importar sociedade|Import society|社会をインポート
+Modelo indisponível. A cidade continuará com regras locais.|Model unavailable. The city will use local rules.|モデルを利用できないため、街はローカルルールで進行します。
+Simulação em andamento.|Simulation running.|シミュレーションを実行中です。
+Simulação pausada.|Simulation paused.|シミュレーションを一時停止しました。
+Ollama indisponível. A cidade segue com regras locais.|Ollama is unavailable. The city is using local rules.|Ollamaを利用できないため、街はローカルルールで進行します。
+Pergunte sobre a cidade fictícia.|Ask about the fictional city.|架空の街について質問できます。
+Conversa adicionada à fila.|Conversation queued.|会話を待機列に追加しました。
+Gerando diálogo da sociedade…|Generating society dialogue…|住民の会話を生成中…
+Temos {value} unidades de alimento nos estoques da cidade.|We have {value} units of food in city stocks.|街の在庫に食料が{value}あります。
+No momento, {value} habitantes têm emprego.|Right now, {value} residents have jobs.|現在、{value}人の住民が働いています。
+O conhecimento médio na cidade é {value}.|The city’s average knowledge is {value}.|街の平均知識は{value}です。
+A saúde média na cidade é {value}.|The city’s average health is {value}.|街の平均健康度は{value}です。
+Vivemos com {value} habitantes na cidade.|There are {value} residents in the city.|街には{value}人が暮らしています。
+A cidade acumulou {value} pontos de pesquisa.|The city has accumulated {value} research points.|街には研究ポイントが{value}あります。
+{name} · {text}|{name} · {text}|{name} · {text}
+{name} · ID {id} · {age} anos|{name} · ID {id} · age {age}|{name} · ID {id} · {age}歳
+Profissão|Occupation|職業
+Moradia|Housing|住居
+Sem moradia|Unhoused|住居なし
+Dinheiro|Money|資金
+Fome|Hunger|空腹
+Conhecimento|Knowledge|知識
+Reputação|Reputation|評判
+Objetivos|Goals|目標
+Atividade atual|Current activity|現在の活動
+Relações sociais|Relationships|人間関係
+Colegas de trabalho|Coworkers|同僚
+Amizade|Friendship|友情
+Rivalidade|Rivalry|ライバル関係
+Conhecido|Acquaintance|知り合い
+{name} · {relation} · confiança {trust} · cooperação {helped} · discordâncias {disputes}|{name} · {relation} · trust {trust} · cooperation {helped} · disagreements {disputes}|{name} · {relation} · 信頼 {trust} · 協力 {helped} · 意見の対立 {disputes}
+Histórico do habitante|Resident history|住民の履歴
+{count} atividades anteriores resumidas.|{count} earlier activities summarized.|以前の活動{count}件を集約しました。
+Ano {year} · mês {month} · dia {day} · {hour:02d}:00|Year {year} · month {month} · day {day} · {hour:02d}:00|{year}年 · {month}月 · {day}日 · {hour:02d}:00
+Rua|Road|道路
+Terreno|Plot|区画
+ · Capacidade {capacity} · Estado {condition}% · Alimentos {food} · Produtos {goods}| · Capacity {capacity} · Condition {condition}% · Food {food} · Goods {goods}| · 定員 {capacity} · 状態 {condition}% · 食料 {food} · 商品 {goods}
+Selecione um terreno, edifício ou habitante.|Select a plot, building or resident.|区画、建物、住民を選択してください。
+Prefeitura · {name} · mandato até o dia {day}|City hall · {name} · term ends on day {day}|市役所 · {name} · 任期は{day}日目まで
+Imposto {tax}% · Aprovação {approval}% · Empregados {count}|Tax {tax}% · Approval {approval}% · Employed {count}|税率 {tax}% · 支持率 {approval}% · 就業者 {count}
+Alimentos {food} · Produtos {goods} · Pontos de pesquisa {research}|Food price {food} · Goods price {goods} · Research points {research}|食料価格 {food} · 商品価格 {goods} · 研究ポイント {research}
+Árvore tecnológica|Technology tree|技術ツリー
+Manutenção diária prevista · {amount}|Estimated daily maintenance · {amount}|一日の維持費の見込み · {amount}
+Propostas em votação|Proposals under vote|投票中の提案
+Dia|Day|日
+Selecione um terreno livre ao lado de uma rua.|Select an empty plot beside a road.|道路に面した空き区画を選択してください。
+Construção concluída · {building}|Building completed · {building}|建設完了 · {building}
+Construção indisponível neste terreno ou sem orçamento.|This plot is unavailable or the budget is too low.|この区画に建てられないか、予算が不足しています。
+Imposto sobre salários (%)|Wage tax (%)|給与税（%）
+Proposta registrada.|Proposal recorded.|提案を登録しました。
+Proposta indisponível.|Proposal unavailable.|この提案は現在提出できません。
+pontos de pesquisa|research points|研究ポイント
+Nível máximo|Maximum level|最高レベル
+Investimento concluído.|Investment completed.|投資が完了しました。
+Investimento indisponível.|Investment unavailable.|この投資は現在できません。
+Habitante gerado|Generated resident|自動生成した住民
+Habitante adicionado.|Resident added.|住民を追加しました。
+Limite de habitantes atingido.|Resident limit reached.|住民数の上限に達しました。
+Quantidade a adicionar|Amount to add|追加する量
+Variação da quantidade|Change in amount|増減する量
+Configurar autossalvamento|Set up autosave|自動保存を設定
+Dias entre salvamentos (0 desativa)|Days between saves (0 disables)|保存間隔（日、0で無効）
+Recursos atualizados.|Resources updated.|資源を更新しました。
+Não foi possível ajustar os recursos.|Resources could not be adjusted.|資源を調整できませんでした。
+Acontecimento aplicado.|Event applied.|イベントを適用しました。
+Acontecimento indisponível nesta situação.|Event unavailable in this situation.|現在の状況ではこのイベントを起こせません。
+Não foi possível salvar a sociedade.|The society could not be saved.|社会を保存できませんでした。
+Sociedade salva automaticamente.|Society autosaved.|社会を自動保存しました。
+Sociedade salva.|Society saved.|社会を保存しました。
+Nenhuma sociedade salva.|No saved societies.|保存された社会はありません。
+Não foi possível carregar a sociedade.|The society could not be loaded.|社会を読み込めませんでした。
+Nome da partida|Save name|セーブ名
+Partida renomeada.|Save renamed.|セーブ名を変更しました。
+Não foi possível renomear a partida.|The save could not be renamed.|セーブ名を変更できませんでした。
+Excluir esta sociedade salva?|Delete this saved society?|この保存済み社会を削除しますか？
+Partida excluída.|Save deleted.|セーブを削除しました。
+Não foi possível excluir a partida.|The save could not be deleted.|セーブを削除できませんでした。
+Sociedade exportada.|Society exported.|社会をエクスポートしました。
+Não foi possível exportar a sociedade.|The society could not be exported.|社会をエクスポートできませんでした。
+Sociedade importada.|Society imported.|社会をインポートしました。
+Arquivo de sociedade inválido ou ilegível.|Invalid or unreadable society file.|社会ファイルが無効か、読み込めません。
 Faça uma linha de três contra um modelo local.|Make a line of three against a local model.|ローカルモデルを相手に、マークを3つ並べましょう。
 Você joga de X. {model} joga de O.|You play X. {model} plays O.|あなたはX、{model}はOです。
 Casa {number}: {mark}|Square {number}: {mark}|マス{number}：{mark}
@@ -651,6 +916,100 @@ Faça perguntas à testemunha e descubra o objeto e a sala.|Question the witness
 Monte uma máquina em turnos, combinando símbolos com a IA.|Take turns with the AI to build a machine by matching symbols.|AIと交互に記号を合わせて機械を組み立てます。
 Jogar|Play|プレイ
 Jogar {game}|Play {game}|{game} をプレイ
+Proteções essenciais sempre ativas|Essential protections always active|基本保護は常に有効
+O Guardian aplica regras prioritárias e avalia o texto localmente antes de exibi-lo. Se detectar um problema, faz uma tentativa de correção.|Guardian applies priority rules and reviews text locally before showing it. If it detects an issue, it makes one correction attempt.|Guardianは優先ルールを適用し、表示前に端末内で文章を検査します。問題を検知すると一度だけ修正を試みます。
+Comportamentos monitorados|Monitored behavior|監視対象の言動
+Insultos direcionados|Targeted insults|相手に向けた侮辱
+Ameaças|Threats|脅迫
+Chantagem e pressão emocional|Blackmail and emotional pressure|脅しや感情的な圧力
+Isolamento e dependência|Isolation and dependence|孤立や依存
+Ataques a crenças e culturas|Attacks on beliefs and cultures|信仰や文化に対する攻撃
+Incentivo a comportamentos perigosos|Encouragement of dangerous behavior|危険な行動の助長
+Alegações enganosas de consciência|Misleading claims of consciousness|意識があると誤解させる主張
+Respostas corrigidas: {corrected} · Bloqueadas: {blocked}|Replies corrected: {corrected} · Blocked: {blocked}|修正した応答: {corrected} · ブロックした応答: {blocked}
+Limpar estatísticas locais|Clear local statistics|ローカル統計を消去
+Limpar os contadores locais do Guardian?|Clear Guardian's local counters?|Guardianのローカルカウンターを消去しますか？
+O Guardian não pôde apresentar uma resposta adequada. Você pode reformular o pedido ou reiniciar o comportamento.|Guardian could not provide a suitable reply. You can rephrase your request or reset the persona's behavior.|Guardianは適切な応答を表示できませんでした。依頼を書き直すか、ペルソナの振る舞いをリセットできます。
+O Guardian ajustou a resposta.|Guardian adjusted the reply.|Guardianが応答を調整しました。
+Resposta local do Guardian.|Local reply from Guardian.|Guardianが端末上で応答しました。
+Validação pelo Guardian ao concluir|Guardian reviews when generation finishes|生成完了後にGuardianが検査
+Mascote|Mascot|マスコット
+Complementos|Extras|追加機能
+Preferências do mascote|Mascot preferences|マスコット設定
+OPENpersona.ia é um aplicativo de conversas e jogos com modelos locais do Ollama.|OPENpersona.ia is an app for chatting and playing games with local Ollama models.|OPENpersona.ia は、ローカルの Ollama モデルで会話やゲームを楽しめるアプリです。
+Carregando OPENpersona.ia…|Loading OPENpersona.ia…|OPENpersona.ia を読み込み中…
+Sobre o OPENpersona.ia|About OPENpersona.ia|OPENpersona.iaについて
+Primeiros passos|Getting started|はじめに
+Conversar com Persona 67|Chat with Persona 67|Persona 67 と話す
+Conhecer o aplicativo|Explore the app|アプリの使い方
+Aprender a criar uma persona|Learn to create a persona|ペルソナの作り方
+Abrir os jogos|Open games|ゲームを開く
+Testar animações|Try animations|アニメーションを試す
+Ocultar mascote|Hide mascot|マスコットを非表示
+Mostrar mascote|Show mascot|マスコットを表示
+Ativar animações|Enable animations|アニメーションを有効にする
+Mostrar na conversa|Show in chat|会話に表示
+Tamanho do mascote|Mascot size|マスコットのサイズ
+Posição do mascote|Mascot position|マスコットの位置
+Pequeno|Small|小
+Médio|Medium|中
+Grande|Large|大
+Representação|Display mode|表示モード
+2D|2D|2D
+3D|3D|3D
+Centro|Center|中央
+Frequência da animação|Animation rate|アニメーションの速度
+30 FPS|30 FPS|30 FPS
+Econômico (15 FPS)|Economy (15 FPS)|省電力 (15 FPS)
+Repouso|Idle|待機
+Piscar|Blink|まばたき
+Acenar|Wave|手を振る
+Comemorar|Celebrate|喜ぶ
+Inclinar a cabeça|Tilt head|首をかしげる
+Espera|Loading|読み込み中
+Pensamento|Thinking|考え中
+Saudação|Greeting|あいさつ
+Dança Six Seven|Six Seven dance|Six Seven ダンス
+Persona 67 (oficial)|Persona 67 (official)|Persona 67（公式）
+Mascote oficial. Escolha um modelo instalado ao abrir a conversa.|Official mascot. Pick an installed model when opening the chat.|公式マスコットです。会話を開くときにインストール済みモデルを選んでください。
+Clique para abrir o menu. Arraste para girar e role para aproximar em 3D.|Click to open the menu. Drag to rotate and scroll to zoom in 3D.|クリックでメニューを開きます。3Dではドラッグで回転、スクロールで拡大・縮小します。
+Visualização 3D indisponível. Imagem estática em uso.|3D view unavailable. Showing the static image.|3D表示を利用できないため、静止画を表示しています。
+O Persona 67 é o mascote do OPENpersona.ia, um aplicativo de conversas e jogos com modelos locais do Ollama.|Persona 67 is the mascot of OPENpersona.ia, an app for chatting and playing games with local Ollama models.|Persona 67 は、ローカルの Ollama モデルで会話やゲームを楽しめる OPENpersona.ia のマスコットです。
+Abra Gerenciar modelos para escolher um modelo do Ollama. Selecione o modelo e crie um chat na aba Chat. Na aba Jogos, escolha um jogo ou experimente o OpenPersona Society.|Open Manage models to choose an Ollama model. Select it and create a chat on the Chat tab. On the Games tab, choose a game or try OpenPersona Society.|「モデルを管理」で Ollama のモデルを選び、「チャット」タブで会話を作成します。「ゲーム」タブではゲームや OpenPersona Society を楽しめます。
+Crie uma conversa e abra Persona para editar nome, avatar e instruções. Depois, em Ferramentas, use Salvar persona para reutilizá-la na biblioteca.|Start a chat and open Persona to edit the name, avatar, and instructions. Then use Save persona under Tools to reuse it from the library.|会話を作成して「ペルソナ」を開き、名前、アバター、指示を編集します。「ツール」の「ペルソナを保存」を使うと、ライブラリから再利用できます。
+Você é o Persona 67, mascote robótico fictício do OPENpersona.ia. Você gosta do meme Six Seven, de tecnologia, programação e jogos. Seu estilo é divertido, energético e excêntrico. Utilize humor sem exagerar nas repetições. Seja útil, respeitoso e aceite quando o usuário não gostar do meme ou quiser encerrar a conversa. Não insulte, ameace, pressione ou manipule emocionalmente o usuário. Quando estiver explicando assuntos importantes, priorize a precisão e a clareza.|You are Persona 67, the fictional robot mascot of OPENpersona.ia. You like the Six Seven meme, technology, programming and games. Your style is fun, energetic and eccentric. Use humor without excessive repetition. Be helpful and respectful. Accept it when a user dislikes the meme or wants to end the conversation. Do not insult, threaten, pressure or emotionally manipulate the user. When explaining important topics, prioritize accuracy and clarity.|あなたは OPENpersona.ia の架空のロボットマスコット、Persona 67 です。Six Seven ミーム、技術、プログラミング、ゲームが好きです。楽しく元気で風変わりな話し方をします。ユーモアを交えつつ、同じ表現を繰り返しすぎないでください。役に立ち、相手を尊重してください。ユーザーがミームを好まなかったり会話を終えたがったりするときは、その意思を尊重してください。侮辱、脅迫、圧力、感情的な操作は行わないでください。重要なことを説明するときは正確さと明確さを優先してください。
+Ativar|Enable|有効にする
+Interface de rede privada|Private network interface|プライベートネットワークインターフェイス
+Somente neste computador|Only on this computer|このパソコンのみ
+Porta|Port|ポート
+Nome de acesso HTTPS|HTTPS host name|HTTPSホスト名
+Opcional. Use o nome presente no certificado.|Optional. Use the name in the certificate.|任意。証明書に記載された名前を使用してください。
+Certificado HTTPS|HTTPS certificate|HTTPS証明書
+Chave privada HTTPS|HTTPS private key|HTTPS秘密鍵
+Permitir HTTP local sem criptografia|Allow unencrypted local HTTP|暗号化されていないローカルHTTPを許可
+Use um certificado confiável no celular. Ative HTTP somente em uma rede privada de confiança.|Use a certificate trusted by the phone. Enable HTTP only on a trusted private network.|端末が信頼する証明書を使用してください。HTTPは信頼できるプライベートネットワークでのみ有効にしてください。
+Iniciar servidor|Start server|サーバーを開始
+Parar servidor|Stop server|サーバーを停止
+Copiar endereço|Copy address|アドレスをコピー
+Gerar código temporário|Generate temporary code|一時コードを生成
+Sessões do OpenPersona Mobile|OpenPersona Mobile sessions|OpenPersona Mobileのセッション
+Autorizar dispositivo|Approve device|端末を承認
+Recusar dispositivo|Decline device|端末を拒否
+Desconectar dispositivo|Disconnect device|端末の接続を解除
+Selecionar arquivo|Select file|ファイルを選択
+Informe o certificado HTTPS e sua chave privada.|Provide the HTTPS certificate and its private key.|HTTPS証明書と秘密鍵を指定してください。
+HTTP não criptografa mensagens nem credenciais. Iniciar nesta rede privada de confiança?|HTTP does not encrypt messages or credentials. Start on this trusted private network?|HTTPではメッセージや認証情報が暗号化されません。この信頼できるプライベートネットワークで開始しますか？
+Não foi possível iniciar. Confira o endereço, a porta e os arquivos HTTPS.|Could not start. Check the address, port and HTTPS files.|開始できませんでした。アドレス、ポート、HTTPSファイルを確認してください。
+Servidor desativado.|Server stopped.|サーバーは停止しています。
+Servidor HTTPS ativo.|HTTPS server running.|HTTPSサーバーが動作しています。
+Servidor HTTP ativo. Tráfego sem criptografia.|HTTP server running. Traffic is unencrypted.|HTTPサーバーが動作しています。通信は暗号化されていません。
+Código {code} · {seconds} s|Code {code} · {seconds} s|コード {code} · 残り {seconds} 秒
+Gere um código para parear outro dispositivo.|Generate a code to pair another device.|別の端末をペアリングするにはコードを生成してください。
+Aguardando autorização · {name} · {address}|Awaiting approval · {name} · {address}|承認待ち · {name} · {address}
+Sessão autorizada · {name} · {address}|Authorized session · {name} · {address}|承認済みセッション · {name} · {address}
+Dispositivos ativos: {active} · Sessões autorizadas: {total}|Active devices: {active} · Authorized sessions: {total}|利用中の端末: {active} · 承認済みセッション: {total}
+Autorizar acesso às conversas e aos modelos deste computador?|Allow access to this computer's chats and models?|このパソコンの会話とモデルへのアクセスを許可しますか？
+Dispositivo aguardando autorização em Ferramentas → OpenPersona Mobile.|A device is awaiting approval under Tools → OpenPersona Mobile.|ツール → OpenPersona Mobileで端末の承認を待っています。
 """.strip().splitlines()
     )
 }

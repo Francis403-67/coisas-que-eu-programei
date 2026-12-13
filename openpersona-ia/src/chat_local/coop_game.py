@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from chat_local.game_style import difficulty_selector, door_icon, style_game
+from chat_local.guardian import FALLBACK, NOTICE, guarded_reply
 from chat_local.i18n import tr
 from chat_local.ollama import OllamaClient, OllamaError
 
@@ -137,7 +138,11 @@ class ScoutRequest(QThread):
         self.detective = detective
         self.symbol = symbol
         self.reply = ""
+        self.corrected = False
         self.error = ""
+
+    def guardian_result(self, disposition):
+        self.corrected = disposition == "corrected"
 
     def run(self):
         instruction = tr(
@@ -155,10 +160,13 @@ class ScoutRequest(QThread):
                 ).format(symbol=tr(self.symbol))
         messages = [{"role": "system", "content": instruction}, *self.history]
         try:
-            chunks = self.client.stream_chat_events(self.model, messages, 0.2, think=False, timeout=30)
-            with_content = (text for kind, text in chunks if kind == "content")
-            self.reply = "".join(with_content).strip()
-            if not self.reply:
+            self.reply = guarded_reply(
+                self.client, self.model, messages, 0.2, think=False, timeout=30,
+                on_result=self.guardian_result,
+            )
+            if self.reply is None:
+                self.error = tr(FALLBACK)
+            elif not self.reply:
                 self.error = tr("O copiloto voltou sem resposta. Tente consultar de novo.")
         except OllamaError as exc:
             self.error = tr(str(exc))
@@ -405,6 +413,8 @@ class CoopGameDialog(QDialog):
                 self.status.setText(tr("Compartilhe o símbolo do seu mapa para liberar as portas."))
             else:
                 self.status.setText(tr("Cor informada pelo copiloto · {color}").format(color=color))
+        if request.corrected:
+            self.status.setText(self.status.text() + " · " + tr(NOTICE))
         request.deleteLater()
         self.update_controls()
 

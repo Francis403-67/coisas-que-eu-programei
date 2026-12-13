@@ -43,6 +43,10 @@ class WindowsVramQuery:
             raise OSError("GPU dedicated-memory counter is unavailable")
 
     def read(self) -> int | None:
+        readings = self.read_instances()
+        return sum(readings.values()) if readings else None
+
+    def read_instances(self) -> dict[str, int] | None:
         if not self.query or self.api.PdhCollectQueryData(self.query):
             return None
         size, count = ctypes.c_uint32(), ctypes.c_uint32()
@@ -55,12 +59,11 @@ class WindowsVramQuery:
         if count.value * ctypes.sizeof(_Item) > len(buffer):
             return None
         entries = (_Item * count.value).from_buffer(buffer)
-        readings = [
-            entry.value.large for entry in entries
+        return {
+            entry.name: entry.value.large for entry in entries
             if entry.value.status in (0, 1) and entry.value.large >= 0
             and entry.name and entry.name.casefold() != "_total"
-        ]
-        return sum(readings) if readings else None
+        }
 
     def close(self):
         if self.query:

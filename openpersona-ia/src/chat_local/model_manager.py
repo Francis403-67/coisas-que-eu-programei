@@ -49,6 +49,8 @@ class ModelTask(QThread):
 
 
 class ModelManagerDialog(ThemedDialog):
+    mascot_activity = Signal(str)
+
     def __init__(self, parent, client: OllamaClient):
         super().__init__(parent)
         self.client = client
@@ -81,7 +83,13 @@ class ModelManagerDialog(ThemedDialog):
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.status, 1)
+        self.mascot_view = None
+        if getattr(parent, "mascot", None):
+            self.mascot_view = parent.mascot.auxiliary_view(self, 88)
+            status_row.addWidget(self.mascot_view)
+        layout.addLayout(status_row)
         self.progress = QProgressBar()
         self.progress.hide()
         layout.addWidget(self.progress)
@@ -115,6 +123,8 @@ class ModelManagerDialog(ThemedDialog):
         self.progress.setVisible(model is not None)
         self.progress.setRange(0, 0)
         self.status.setText(tr("Baixando {model}…").format(model=model) if model else tr("Carregando modelos…"))
+        if self.mascot_view is not None:
+            self.mascot_view.set_state("loading")
         self.task.start()
 
     def show_progress(self, event: dict):
@@ -156,7 +166,17 @@ class ModelManagerDialog(ThemedDialog):
         else:
             message = ""
         self.status.setText(message)
+        state = "celebrate" if task.downloaded else "tilt" if task.error else "idle"
+        if self.mascot_view is not None:
+            self.mascot_view.set_state(state)
+        if state != "idle":
+            self.mascot_activity.emit(state)
         task.deleteLater()
+
+    def done(self, result):
+        if self.mascot_view is not None:
+            self.mascot_view.release_graphics()
+        super().done(result)
 
     def reject(self):
         if self.task is None:

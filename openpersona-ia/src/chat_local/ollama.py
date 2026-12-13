@@ -1,9 +1,12 @@
 import json
 from collections.abc import Generator, Iterator
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from typing import Any
 from urllib import request
 from urllib.error import HTTPError, URLError
+
+
+from chat_local.guardian import guarded_reply, protect_messages
 
 
 class OllamaError(RuntimeError):
@@ -22,7 +25,8 @@ class OllamaClient:
         with self._response_lock:
             response = self._active_response
         if response is not None:
-            response.close()
+            # Closing a buffered response can wait for a concurrent read to finish.
+            Thread(target=response.close, daemon=True).start()
 
     def list_models(self) -> list[str]:
         return [name for name, _ in self.list_model_details()]
@@ -36,6 +40,22 @@ class OllamaClient:
             raise OllamaError("Não foi possível acessar o Ollama.") from exc
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise OllamaError("O Ollama retornou uma lista de modelos inválida.") from exc
+
+    def model_info(self, model: str) -> dict:
+        req = request.Request(
+            f"{self.base_url}/api/show",
+            data=json.dumps({"model": model}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with request.urlopen(req, timeout=3) as response:
+                body = json.load(response)
+            if not isinstance(body, dict):
+                raise ValueError
+            return body
+        except (OSError, ValueError) as exc:
+            raise OllamaError("Não foi possível consultar os detalhes do modelo.") from exc
 
     def pull_model(self, model: str) -> Iterator[dict[str, Any]]:
         pull_request = request.Request(
@@ -76,9 +96,9 @@ class OllamaClient:
         messages: list[dict[str, Any]],
         temperature: float = 0.7,
     ) -> Iterator[str]:
-        for event_type, content in self.stream_chat_events(model, messages, temperature):
-            if event_type == "content":
-                yield content
+        answer = guarded_reply(self, model, messages, temperature)
+        if answer:
+            yield answer
 
     def choose_chess_move(self, model: str, position: str, legal_moves: tuple[str, ...]) -> str:
         moves = ", ".join(legal_moves)
@@ -108,6 +128,7 @@ class OllamaClient:
             "options": {"temperature": 0.2, "num_predict": 48},
         }
         try:
+            payload["messages"] = protect_messages(payload["messages"])
             with request.urlopen(self._chat_request(payload), timeout=150) as response:
                 data = json.load(response)
         except TimeoutError as exc:
@@ -155,6 +176,7 @@ class OllamaClient:
             "options": {"temperature": 0.1, "num_ctx": 2048, "num_predict": 32},
         }
         try:
+            payload["messages"] = protect_messages(payload["messages"])
             with request.urlopen(self._chat_request(payload), timeout=45) as response:
                 square = json.loads(json.load(response)["message"]["content"])["square"]
         except (OSError, KeyError, TypeError, ValueError) as exc:
@@ -163,7 +185,7 @@ class OllamaClient:
             raise OllamaError("O modelo escolheu uma casa inválida.")
         return square - 1
 
-    def stream_chat_events(
+    def _stream_chat_events(
         self,
         model: str,
         messages: list[dict[str, Any]],
@@ -176,6 +198,7 @@ class OllamaClient:
         reply_tokens: int | None = None,
         report_metrics: bool = False,
     ) -> Generator[tuple[str, str], None, None]:
+        """Internal stream for callers that buffer and validate via Guardian."""
         if cancel_event is not None and cancel_event.is_set():
             return
         payload = {
@@ -206,7 +229,7 @@ class OllamaClient:
                         continue
                     chunk = json.loads(raw_line.decode("utf-8"))
                     if chunk.get("error"):
-                        raise OllamaError(chunk["error"])
+                        raise OllamaError("O Ollama nao conseguiu gerar a resposta.")
                     message = chunk.get("message", {})
                     thinking = message.get("thinking", "")
                     if thinking:

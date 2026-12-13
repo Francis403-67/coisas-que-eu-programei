@@ -142,7 +142,7 @@ def test_invited_chat_persona_comments_on_the_full_match_and_can_retry(tmp_path,
 
     monkeypatch.setattr(OllamaClient, "list_models", lambda _: ["adversario", "persona"])
     monkeypatch.setattr(OllamaClient, "choose_chess_move", lambda *args: next(replies))
-    monkeypatch.setattr(OllamaClient, "stream_chat_events", review)
+    monkeypatch.setattr(OllamaClient, "_stream_chat_events", review)
     monkeypatch.setattr(app_module, "data_directory", lambda: tmp_path)
     window = app_module.MainWindow()
     try:

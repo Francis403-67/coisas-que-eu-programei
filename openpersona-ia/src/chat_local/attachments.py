@@ -1,3 +1,5 @@
+import json
+import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
@@ -9,6 +11,42 @@ from chat_local.export import attachment_display_name
 
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+def remove_unreferenced_images(database, directory, removed, pending):
+    if not removed:
+        return
+    candidates = set()
+    try:
+        root = directory.resolve()
+        for group in removed:
+            for entry in json.loads(group):
+                path = Path(entry)
+                resolved = path.resolve()
+                if resolved.is_relative_to(root) and not path.is_symlink():
+                    candidates.add(resolved)
+        if not candidates:
+            return
+        db = database.connection
+        with db:
+            # Block new database references until cleanup is finished.
+            db.execute("BEGIN IMMEDIATE")
+            protected = set(pending)
+            for (group,) in db.execute("SELECT image_paths FROM messages WHERE image_paths != '[]'"):
+                paths = json.loads(group)
+                if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
+                    return
+                protected.update(paths)
+            protected.update(row[0] for row in db.execute("SELECT icon_path FROM chats WHERE icon_path != ''"))
+            protected.update(entry["settings"].get("icon_path", "") for entry in database.list_persona_templates())
+            protected.add(database.get_appearance_settings()["background_image"])
+            candidates.difference_update(Path(entry).resolve() for entry in protected if entry)
+            for path in candidates:
+                if path.is_file():
+                    path.unlink(missing_ok=True)
+    except (OSError, ValueError, TypeError, RuntimeError, AttributeError, sqlite3.Error):
+        # Leaving an orphan is safer than unlinking an asset with an unreadable reference.
+        return
 
 
 class MessageComposer(QTextEdit):

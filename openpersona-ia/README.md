@@ -84,15 +84,47 @@ Abra **Ferramentas → Idioma da interface**, escolha português, inglês ou jap
 
 Use **Parar geração** para interromper uma resposta. Se a geração for interrompida ou a conexão cair, o trecho recebido fica no histórico. Use **Continuar** junto da última resposta ou **Continuar resposta**, disponível também no modo simples. Com **Recuperar travamentos**, o app tenta uma vez em modo direto quando o pensamento repete, excede o limite ou termina sem resposta. **Resposta direta** pede ao Ollama que use esse modo desde o início, de acordo com o suporte do modelo.
 
+### Contexto e exclusão de mensagens
+
+Em **Conversa → Reiniciar comportamento**, confirme para interromper a geração em andamento e começar um novo contexto com as instruções da persona. O marco no histórico é salvo com a conversa. Mensagens anteriores continuam visíveis e ficam fora das próximas gerações. Se a persona estiver vinculada à biblioteca, você pode também apagar a memória persistente que os chats vinculados compartilham.
+
+Use **Excluir mensagem** junto de uma pergunta ou resposta para apagar só aquele item, apagar a partir dele ou limpar a conversa preservando a persona. A confirmação informa que backups já exportados conservam os dados anteriores. Anexos gerenciados pelo OP são removidos quando ficam sem referência. Para excluir enquanto uma geração está em andamento, pare a geração primeiro.
+
 ### Modo leve
 
 Abra **Ferramentas → Modo leve** para ativar e personalizar os limites de contexto e de resposta, em tokens. Um contexto menor pode reduzir o uso de memória, mas deixa menos histórico disponível ao modelo. Um limite de resposta menor pode encerrar o texto mais cedo.
+
+### OpenPersona Adaptive
+
+Abra **Ferramentas → OpenPersona Adaptive** para ver CPU, RAM, GPUs, VRAM e os modelos instalados. Os dados aparecem conforme o sistema e o driver os disponibilizam. A detecção corre em segundo plano ao abrir a janela e, com o Adaptive ativo, sob demanda durante o uso.
+
+Ative a função para escolher **Econômico**, **Equilibrado**, **Desempenho** ou **Automático**. O Automático estima se o modelo cabe na memória livre e ajusta os limites de contexto e resposta. Use **Recomendado** para seguir a estimativa ou informe limites personalizados. O OP respeita a capacidade de contexto conhecida do modelo, o modo leve e o perfil do modelo. A recomendação é uma estimativa e depende do driver, do modelo e do contexto. O OP mostra um modelo instalado sugerido e você escolhe qual usar.
+
+A preferência vale para novas gerações do chat e das ferramentas de texto, é guardada no backup completo e começa desativada. **Restaurar padrões** volta a essas preferências na janela. Clique em **Aplicar** para gravar.
 
 ### Aparência
 
 Em **Ferramentas → Aparência**, escolha entre Sistema, Claro, Escuro, Meia-noite, Sépia e Floresta. Ajuste a cor de destaque, a fonte, o tamanho do texto, o espaçamento e o lado da barra de chats. A imagem de fundo tem opacidade ajustável e três modos de encaixe.
 
 As mudanças aparecem na hora. Use **Salvar**, **Cancelar** ou **Restaurar padrões**.
+
+### Persona 67
+
+O mascote fica oculto por padrão. Para ativá-lo, abra **Ferramentas → Aparência → Complementos → Preferências do mascote**, marque **Mostrar mascote** e confirme. No Mobile, a opção fica em **Configurações → Complementos**.
+
+O **Persona 67**, apelidado de **Six Seven Kid**, aparece na tela inicial, nos primeiros passos, em Jogos, na tela de carregamento e em **Ferramentas → Sobre o OPENpersona.ia**. Clique no mascote para abrir seus atalhos. Para conversar, escolha **Persona 67 (oficial)** na biblioteca ou abra **Conversar com Persona 67** pelo menu do mascote e selecione um modelo local. A conversa usa o OpenPersona Guardian.
+
+Em **Preferências do mascote**, ajuste visibilidade, tamanho, posição, modo 2D ou 3D e a presença na conversa. No modo 3D, arraste para girar e use a roda do mouse para ajustar o zoom. Você pode testar cada animação, desativá-las ou selecionar o modo econômico de 15 FPS. A visualização usa OpenGL e recorre a uma imagem estática do modelo original quando o 3D está indisponível. A animação pausa quando o mascote está oculto ou a janela está minimizada.
+
+### OpenPersona Mobile
+
+1. No computador, abra **Ferramentas → OpenPersona Mobile**. Selecione o endereço da sua rede privada e a porta. Para HTTPS, informe um certificado confiável no celular e a chave privada em PEM. O endereço IP ou o nome de acesso precisa constar no certificado.
+2. Clique em **Iniciar servidor**, abra no celular o endereço do QR e digite o código temporário. No computador, selecione o pedido e clique em **Autorizar dispositivo**. Use **Desconectar dispositivo** para revogar uma sessão ou **Parar servidor** para encerrar o acesso.
+3. Para um teste em uma rede privada de confiança, você pode permitir **HTTP local sem criptografia** e confirmar o aviso. O servidor começa desligado, e o HTTP não é habilitado automaticamente. Em uma VPN privada como Tailscale, selecione o endereço atribuído à interface e mantenha o pareamento ativo.
+
+O navegador acessa as conversas visíveis do mesmo banco do desktop. Edições criam ramificações. A geração é compartilhada e o texto chega após a validação do Guardian. É possível anexar até quatro imagens PNG, JPEG ou WebP ou arquivos UTF-8 TXT e Markdown. Imagens e avatares do histórico são servidos quando estão no diretório de anexos do OP. Personas criadas pelo celular entram na biblioteca e nos backups do computador. Sessões expiram em até oito horas e são revogadas ao parar o servidor.
+
+O Xadrez contra o Ollama funciona no navegador. Estação em Dupla, Museu das Coisas Perdidas e OpenPersona Society permanecem no desktop, assim como a administração dos modelos. Em contextos seguros, navegadores compatíveis podem oferecer a instalação como PWA. O aplicativo web precisa alcançar o computador para abrir conversas e gerar respostas.
 
 ## Backup
 
@@ -109,6 +141,15 @@ O tabuleiro valida os lances, incluindo roque, promoção e en passant. O modelo
 Em **Jogos → Estação em Dupla**, combine o símbolo do seu mapa com a cor informada pelo copiloto de IA para abrir três passagens e encontrar a saída. Cada setor tem 4 portas no Fácil, 9 no Normal ou 16 no Difícil, com 2, 3 ou 4 símbolos e cores, respectivamente. A chance de o copiloto indicar a cor errada em cada setor é de 0% no Fácil, 25% no Normal e 50% no Difícil. A mentira é revelada ao abrir a porta certa.
 
 Em **Jogos → Museu das Coisas Perdidas**, escolha um dos três casos e interrogue a testemunha interpretada pelo modelo local. Você tem até sete perguntas no Fácil, cinco no Normal e três no Difícil. Use as pistas para identificar o objeto e a sala em um único palpite.
+
+### OpenPersona Society
+
+Na aba **Jogos**, abra **OpenPersona Society** e escolha **Nova sociedade**. Defina a semente, a população inicial de 5, 10, 15 ou 20 habitantes, o orçamento e se quer incluir personas salvas. Clique no mapa ou na lista para inspecionar moradores e edifícios.
+
+- **Observador** acompanha a cidade autônoma. **Prefeito** constrói em terrenos livres junto às ruas, ajusta impostos e propõe investimentos. **Modo livre** também permite ajustar recursos, adicionar moradores e disparar eventos.
+- O Python resolve movimentação, necessidades, produção, comércio, eleições e eventos. Um único modelo local escolhe ações em JSON. Os modos **Econômico**, **Equilibrado** e **Avançado** controlam a frequência mínima de chamadas. A pausa cancela pedidos pendentes e o jogo segue por regras locais se o Ollama falhar.
+- Nas conversas, o modelo escolhe temas da cidade fictícia e o jogo formula falas curtas a partir de fatos da partida. A simulação mantém até 40 moradores, 160 acontecimentos e 180 dias de estatísticas.
+- **Salvar** e **Carregar** usam um SQLite local de sociedades. **Gerenciar partidas** permite configurar o autossalvamento, renomear e excluir partidas, além de exportar ou importar a sociedade como JSON.
 
 ## Testes
 
@@ -159,3 +200,11 @@ O OPENpersona.ia foi criado como uma ferramenta local de inteligência artificia
 O projeto não foi desenvolvido para incentivar ou promover atividades ilegais ou prejudiciais.
 
 Cada usuário é responsável pela maneira como utiliza o aplicativo e pelo cumprimento das leis aplicáveis.
+
+### OpenPersona Guardian
+
+Em **Ferramentas → OpenPersona Guardian**, consulte as proteções, os contadores locais de respostas corrigidas e bloqueadas e as categorias monitoradas. Você pode limpar os contadores ou usar **Reiniciar comportamento** para começar um novo contexto da persona.
+
+O Guardian inclui regras nas solicitações e avalia os textos no próprio computador antes de exibir, ler em voz alta ou salvar. Se detectar um problema, pede uma nova resposta uma vez. Se a tentativa falhar, mostra um aviso do aplicativo. A proteção também atua nos diálogos dos jogos e nas decisões estruturadas do Society. Os contadores guardam totais, sem registrar os textos retidos.
+
+Se a mensagem contém apenas uma provocação dirigida à persona, o chat pode responder localmente para reduzir a tensão, sem consultar o modelo. A validação usa padrões de linguagem e contexto. Pode deixar passar ofensas indiretas, gírias, misturas de idiomas ou formulações novas, e pode interpretar mal sátiras, ficção ou citações. A resposta aparece depois da validação, o que aumenta o tempo até o primeiro texto visível. Históricos antigos são preservados.

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from chat_local.appearance import ThemedDialog
 from chat_local.i18n import tr
+from chat_local.guardian import FALLBACK, NOTICE, GuardianTurn
 
 
 def text_area(label, *, output=False):
@@ -86,7 +87,7 @@ class LocalRequestDialog(ToolDialog):
         self.fields.setContentsMargins(0, 0, 0, 0)
         self.content.addWidget(self.form)
 
-    def request(self, path, receive, payload=None):
+    def request(self, path, receive, payload=None, *, on_error=None):
         if self.reply is not None:
             return
         request = QNetworkRequest(QUrl(self.parent().ollama.base_url + path))
@@ -99,9 +100,9 @@ class LocalRequestDialog(ToolDialog):
         self.reply = reply
         self.form.setEnabled(False)
         self.status.setText(tr("Aguardando"))
-        reply.finished.connect(lambda: self.receive_reply(reply, receive))
+        reply.finished.connect(lambda: self.receive_reply(reply, receive, on_error))
 
-    def receive_reply(self, reply, receive):
+    def receive_reply(self, reply, receive, on_error):
         if self.reply is not reply:
             return
         self.reply = None
@@ -112,7 +113,10 @@ class LocalRequestDialog(ToolDialog):
                 raise ValueError
             receive(json.loads(bytes(reply.readAll())))
         except (KeyError, TypeError, ValueError, AttributeError):
-            self.status.setText(tr("O Ollama não conseguiu concluir o pedido. Tente novamente."))
+            if on_error:
+                on_error()
+            else:
+                self.status.setText(tr("O Ollama não conseguiu concluir o pedido. Tente novamente."))
         finally:
             reply.deleteLater()
 
@@ -120,28 +124,46 @@ class LocalRequestDialog(ToolDialog):
         if not model:
             self.status.setText(tr("Nenhum modelo instalado."))
             return
-        enabled, context, limit = self.parent().database.get_light_mode()
-        if profile := self.parent().model_profile(model):
-            context, limit = profile
-            enabled = True
+        context, limit = self.parent().generation_limits(model) or (4096, 640)
         payload = {
             "model": model, "stream": False, "think": False, "messages": messages,
             "options": {
                 "temperature": temperature,
-                "num_ctx": context if enabled else 4096,
-                "num_predict": limit if enabled else 640,
+                "num_ctx": context,
+                "num_predict": limit,
             },
         }
         if schema is not None:
             payload["format"] = schema
 
+        turn = GuardianTurn(messages, self.parent().guardian_event.emit)
+
         def receive_content(body):
             text = body["message"]["content"]
             if not isinstance(text, str) or not text.strip():
                 raise ValueError
-            receive(json.loads(text) if schema is not None else text.strip())
+            decision = turn.review(text, structured=schema is not None)
+            if decision == "retry":
+                send()
+            elif decision == "blocked":
+                self.status.setText(tr(FALLBACK))
+            else:
+                receive(json.loads(text) if schema is not None else text.strip())
+                if turn.corrective:
+                    self.status.setText(tr(NOTICE))
 
-        self.request("/api/chat", receive_content, payload)
+        def on_error():
+            if turn.corrective:
+                turn.report("blocked")
+                self.status.setText(tr(FALLBACK))
+            else:
+                self.status.setText(tr("O Ollama não conseguiu concluir o pedido. Tente novamente."))
+
+        def send():
+            payload["messages"] = turn.request_messages()
+            self.request("/api/chat", receive_content, payload, on_error=on_error)
+
+        send()
 
     def done(self, result):
         reply, self.reply = self.reply, None
@@ -607,12 +629,7 @@ class PdfQuestionDialog(LocalRequestDialog):
         if not model:
             self.status.setText(tr("Nenhum modelo instalado."))
             return
-        light, context, _ = self.parent().database.get_light_mode()
-        if profile := self.parent().model_profile(model):
-            context, _ = profile
-            light = True
-        if not light:
-            context = 4096
+        context, _ = self.parent().generation_limits(model) or (4096, 640)
         passages = select_passages(self.pages, question, budget=min(5200, context * 2))
         evidence = [{"id": index, "page": page, "text": text}
                     for index, (page, text) in enumerate(passages, 1)]

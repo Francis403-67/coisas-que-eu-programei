@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from chat_local.game_style import difficulty_selector, style_game
+from chat_local.guardian import guarded_reply
 from chat_local.i18n import tr
 from chat_local.ollama import OllamaError
 
@@ -52,10 +53,9 @@ class Interview(QThread):
 
     def run(self):
         try:
-            events = self.client.stream_chat_events(
-                self.model, self.messages, 0.2, think=False, timeout=45, reply_tokens=160,
-            )
-            self.reply = "".join(text for kind, text in events if kind == "content").strip()
+            self.reply = guarded_reply(
+                self.client, self.model, self.messages, 0.2, think=False, timeout=45, reply_tokens=160,
+            ) or ""
         except (OllamaError, OSError, ValueError, TypeError, AttributeError):
             self.reply = ""
 

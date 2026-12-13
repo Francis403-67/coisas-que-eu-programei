@@ -1,6 +1,10 @@
 import json
 import sqlite3
+from dataclasses import asdict
 from pathlib import Path
+
+from chat_local.adaptive import AdaptivePreferences
+from chat_local.mascot_model import MascotSettings
 
 
 DEFAULT_APPEARANCE_SETTINGS = {
@@ -58,6 +62,7 @@ class Database:
                 block_repetitive_thinking INTEGER NOT NULL DEFAULT 1,
                 is_favorite INTEGER NOT NULL DEFAULT 0,
                 is_hidden INTEGER NOT NULL DEFAULT 0,
+                history_revision INTEGER NOT NULL DEFAULT 0,
                 voice_language TEXT NOT NULL DEFAULT '',
                 voice_id TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -72,6 +77,7 @@ class Database:
                 image_paths TEXT NOT NULL DEFAULT '[]',
                 thinking TEXT NOT NULL DEFAULT '',
                 interrupted INTEGER NOT NULL DEFAULT 0,
+                context_reset INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
             );
@@ -135,6 +141,8 @@ class Database:
             self.connection.execute(
                 "ALTER TABLE chats ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0"
             )
+        if "history_revision" not in columns:
+            self.connection.execute("ALTER TABLE chats ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0")
         if "voice_language" not in columns:
             self.connection.execute(
                 "ALTER TABLE chats "
@@ -168,6 +176,10 @@ class Database:
             self.connection.execute(
                 "ALTER TABLE messages ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0"
             )
+        if "context_reset" not in message_columns:
+            self.connection.execute("ALTER TABLE messages ADD COLUMN context_reset INTEGER NOT NULL DEFAULT 0")
+        self.connection.execute("CREATE INDEX IF NOT EXISTS messages_chat_id ON messages(chat_id, id)")
+        self.connection.execute("CREATE INDEX IF NOT EXISTS messages_context_reset ON messages(chat_id, id) WHERE context_reset = 1")
         self.connection.executescript("""
             CREATE TABLE IF NOT EXISTS persona_memory (
                 persona_id INTEGER PRIMARY KEY REFERENCES persona_templates(id) ON DELETE CASCADE,
@@ -254,6 +266,30 @@ class Database:
                 values.items(),
             )
 
+    def guardian_statistics(self):
+        counts = {"corrected": 0, "blocked": 0}
+        for key, value in self.connection.execute(
+            "SELECT key, value FROM settings WHERE key IN ('guardian_corrected', 'guardian_blocked')"
+        ):
+            counts[key.removeprefix("guardian_")] = int(value)
+        return counts
+
+    def record_guardian_result(self, disposition):
+        if disposition not in ("corrected", "blocked"):
+            return
+        with self.connection:
+            self.connection.execute(
+                """INSERT INTO settings(key, value) VALUES (?, '1')
+                   ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1""",
+                ("guardian_" + disposition,),
+            )
+
+    def clear_guardian_statistics(self):
+        with self.connection:
+            self.connection.execute(
+                "DELETE FROM settings WHERE key IN ('guardian_corrected', 'guardian_blocked')"
+            )
+
     def get_simple_mode(self) -> bool:
         row = self.connection.execute(
             "SELECT value FROM settings WHERE key = 'simple_mode'"
@@ -279,6 +315,42 @@ class Database:
             int(values.get("light_mode_context", "3072")),
             int(values.get("light_mode_reply", "256")),
         )
+
+    def get_adaptive_preferences(self) -> AdaptivePreferences:
+        row = self.connection.execute(
+            "SELECT value FROM settings WHERE key = 'openpersona_adaptive'",
+        ).fetchone()
+        if row:
+            try:
+                return AdaptivePreferences.from_dict(json.loads(row[0]))
+            except ValueError:
+                pass
+        return AdaptivePreferences()
+
+    def get_mascot_settings(self):
+        row = self.connection.execute("SELECT value FROM settings WHERE key = 'persona67_mascot'").fetchone()
+        if row:
+            try:
+                options = json.loads(row[0])
+                if isinstance(options, dict):
+                    return MascotSettings.read(options)
+            except ValueError:
+                pass
+        return MascotSettings()
+
+    def save_mascot_settings(self, settings):
+        with self.connection:
+            self.connection.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('persona67_mascot', ?)",
+                (json.dumps(asdict(settings)),),
+            )
+
+    def save_adaptive_preferences(self, preferences: AdaptivePreferences):
+        with self.connection:
+            self.connection.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('openpersona_adaptive', ?)",
+                (json.dumps(asdict(preferences)),),
+            )
 
     def save_light_mode(self, enabled: bool, context: int, reply: int):
         with self.connection:
@@ -434,6 +506,8 @@ class Database:
                 FROM chats WHERE id = ? AND EXISTS (
                     SELECT 1 FROM messages WHERE chat_id = chats.id AND id = ?
                         AND role = ? AND interrupted = 0 AND (role = 'user' OR trim(content) <> '')
+                        AND id > COALESCE((SELECT MAX(id) FROM messages AS boundary
+                            WHERE boundary.chat_id = chats.id AND boundary.context_reset = 1), 0)
                 )
                 """,
                 (title, chat_id, through_message_id, "assistant" if edited_question is None else "user"),
@@ -444,10 +518,10 @@ class Database:
             self.connection.execute(
                 """
                 INSERT INTO messages (
-                    chat_id, role, content, image_paths, thinking, interrupted, created_at
+                    chat_id, role, content, image_paths, thinking, interrupted, created_at, context_reset
                 )
                 SELECT ?, role, CASE WHEN id = ? AND ? IS NOT NULL THEN ? ELSE content END,
-                       image_paths, thinking, interrupted, created_at
+                       image_paths, thinking, interrupted, created_at, context_reset
                 FROM messages WHERE chat_id = ? AND id <= ? ORDER BY id
                 """,
                 (branch_id, through_message_id, edited_question, edited_question, chat_id, through_message_id),
@@ -572,13 +646,15 @@ class Database:
         image_paths: list[str] | None = None,
         thinking: str = "",
         interrupted: bool = False,
-    ) -> int:
+        *, expected_revision: int | None = None,
+    ) -> int | None:
         cursor = self.connection.execute(
             """
             INSERT INTO messages (
                 chat_id, role, content, image_paths, thinking, interrupted
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?, ?
+            WHERE ? IS NULL OR EXISTS (SELECT 1 FROM chats WHERE id = ? AND history_revision = ?)
             """,
             (
                 chat_id,
@@ -587,14 +663,59 @@ class Database:
                 json.dumps(image_paths or []),
                 thinking,
                 interrupted,
+                expected_revision, chat_id, expected_revision,
             ),
         )
-        self.connection.execute(
-            "UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (chat_id,),
-        )
+        if cursor.rowcount:
+            self.connection.execute("UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (chat_id,))
         self.connection.commit()
-        return int(cursor.lastrowid)
+        return int(cursor.lastrowid) if cursor.rowcount else None
+
+    def reset_chat_context(self, chat_id: int, *, clear_memory=False) -> bool:
+        with self.connection:
+            updated = self.connection.execute("""
+                UPDATE chats SET history_revision = history_revision + 1, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (chat_id,))
+            if not updated.rowcount:
+                return False
+            last = self.connection.execute(
+                "SELECT context_reset FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1", (chat_id,),
+            ).fetchone()
+            if not last or not last[0]:
+                self.connection.execute(
+                    "INSERT INTO messages(chat_id, role, content, context_reset) VALUES (?, 'system', '', 1)",
+                    (chat_id,),
+                )
+            if clear_memory:
+                self.connection.execute("""
+                    DELETE FROM persona_memory WHERE persona_id = (
+                        SELECT persona_id FROM chat_personas WHERE chat_id = ?
+                    )
+                """, (chat_id,))
+        return True
+
+    def delete_messages(self, chat_id: int, message_id: int, scope: str):
+        clauses = {"only": " AND id = ?", "later": " AND id >= ? AND context_reset = 0", "all": ""}
+        where = "chat_id = ?" + clauses[scope]
+        parameters = (chat_id,) if scope == "all" else (chat_id, message_id)
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            target = self.connection.execute(
+                "SELECT 1 FROM messages WHERE chat_id = ? AND id = ? AND role IN ('user', 'assistant')",
+                (chat_id, message_id),
+            ).fetchone()
+            if target is None:
+                return None
+            attachments = self.connection.execute(
+                f"SELECT image_paths FROM messages WHERE {where} AND image_paths != '[]'", parameters,
+            ).fetchall()
+            self.connection.execute(f"DELETE FROM messages WHERE {where}", parameters)
+            self.connection.execute("""
+                UPDATE chats SET history_revision = history_revision + 1, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (chat_id,))
+        return [row[0] for row in attachments]
 
     def delete_last_assistant_message(self, chat_id: int) -> bool:
         message = self.connection.execute(
@@ -621,14 +742,17 @@ class Database:
         content: str,
         thinking: str,
         interrupted: bool,
+        *, expected_revision: int | None = None,
     ) -> bool:
         cursor = self.connection.execute(
             """
             UPDATE messages
             SET content = ?, thinking = ?, interrupted = ?
-            WHERE id = ?
+            WHERE id = ? AND (? IS NULL OR EXISTS (
+                SELECT 1 FROM chats WHERE chats.id = messages.chat_id AND history_revision = ?
+            ))
             """,
-            (content, thinking, interrupted, message_id),
+            (content, thinking, interrupted, message_id, expected_revision, expected_revision),
         )
         self.connection.commit()
         return cursor.rowcount > 0
@@ -669,9 +793,9 @@ class Database:
                     """
                     INSERT INTO messages (
                         chat_id, role, content, image_paths, thinking,
-                        interrupted, created_at, pinned, pin_note
+                        interrupted, created_at, pinned, pin_note, context_reset
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -684,6 +808,7 @@ class Database:
                             message["created_at"],
                             message.get("pinned", 0),
                             message.get("pin_note", ""),
+                            message.get("context_reset", 0),
                         )
                         for message in chat["messages"]
                     ],
@@ -702,6 +827,8 @@ class Database:
                     }
                 )
                 settings["simple_mode"] = "1" if preferences["simple_mode"] else "0"
+                if "adaptive" in preferences:
+                    settings["openpersona_adaptive"] = json.dumps(preferences["adaptive"])
                 self.connection.executemany(
                     "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                     settings.items(),
@@ -790,3 +917,15 @@ class Database:
                 (chat_id,),
             )
         )
+
+    def context_cutoff(self, chat_id: int) -> int:
+        return self.connection.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id = ? AND context_reset = 1", (chat_id,),
+        ).fetchone()[0]
+
+    def list_context_messages(self, chat_id: int) -> list[sqlite3.Row]:
+        return self.connection.execute("""
+            SELECT * FROM messages WHERE chat_id = ? AND id > (
+                SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id = ? AND context_reset = 1
+            ) ORDER BY id
+        """, (chat_id, chat_id)).fetchall()

@@ -54,7 +54,8 @@ def test_stream_chat_includes_attached_images(monkeypatch):
     )
 
     assert chunks == ["imagem vista"]
-    assert captured["payload"]["messages"][0]["images"] == ["ZmFrZQ=="]
+    assert "OpenPersona Guardian" in captured["payload"]["messages"][0]["content"]
+    assert captured["payload"]["messages"][1]["images"] == ["ZmFrZQ=="]
 
 
 def test_stream_chat_events_emit_thinking_and_content(monkeypatch):
@@ -70,7 +71,7 @@ def test_stream_chat_events_emit_thinking_and_content(monkeypatch):
     )
 
     events = list(
-        OllamaClient().stream_chat_events(
+        OllamaClient()._stream_chat_events(
             "qwen3.5:2b",
             [{"role": "user", "content": "Teste"}],
         )
@@ -91,7 +92,7 @@ def test_stream_chat_events_can_disable_thinking(monkeypatch):
     )
 
     events = list(
-        OllamaClient().stream_chat_events(
+        OllamaClient()._stream_chat_events(
             "qwen3.5:2b",
             [{"role": "user", "content": "Oi"}],
             think=False,
@@ -107,7 +108,7 @@ def test_stream_ending_before_done_reports_disconnect(monkeypatch):
         ollama_module.request, "urlopen",
         lambda *args, **kwargs: FakeResponse(b'{"message":{"content":"Trecho inicial"}}\n'),
     )
-    with closing(OllamaClient().stream_chat_events("model", [])) as events:
+    with closing(OllamaClient()._stream_chat_events("model", [])) as events:
         assert next(events) == ("content", "Trecho inicial")
         with pytest.raises(OllamaError, match="antes do fim"):
             next(events)
@@ -147,7 +148,7 @@ def test_cancel_current_request_closes_active_response(monkeypatch):
     def consume_stream():
         try:
             list(
-                client.stream_chat_events(
+                client._stream_chat_events(
                     "model",
                     [{"role": "user", "content": "teste"}],
                     cancel_event=cancel_event,

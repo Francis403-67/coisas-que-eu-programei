@@ -31,7 +31,10 @@ def test_repeated_thinking_retries_after_closing_the_original_stream():
 
     assert _has_repeated_thinking_loop(repeated)
     assert retry_reasons == ["repetition"]
-    assert attempts == [("model", prompt, 0.7, None), ("model", prompt, 0.7, False)]
+    assert [(model, messages[1:], temperature, think) for model, messages, temperature, think in attempts] == [
+        ("model", prompt, 0.7, None), ("model", prompt, 0.7, False),
+    ]
+    assert all("OpenPersona Guardian" in messages[0]["content"] for _, messages, _, _ in attempts)
     assert finished == [("Aqui está a resposta.", "")]
 
 

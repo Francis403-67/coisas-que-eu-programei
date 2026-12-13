@@ -104,6 +104,12 @@ def test_add_icon_column_to_existing_database(tmp_path):
     assert database.list_messages(1)[0]["image_paths"] == "[]"
     assert database.list_messages(1)[0]["thinking"] == ""
     assert database.list_messages(1)[0]["interrupted"] == 0
+    assert database.list_context_messages(1)[0]["content"] == "mensagem antiga"
+    database.reset_chat_context(1)
+    assert database.list_context_messages(1) == []
+    assert database.list_messages(1)[0]["content"] == "mensagem antiga"
+    assert database.delete_messages(1, 1, "all") == []
+    assert database.list_messages(1) == []
     database.close()
 
 

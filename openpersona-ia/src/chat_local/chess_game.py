@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from chat_local.game_style import difficulty_selector, style_game
+from chat_local.guardian import FALLBACK, NOTICE, guarded_reply
 from chat_local.i18n import tr
 from chat_local.ollama import OllamaClient, OllamaError
 
@@ -122,7 +123,7 @@ class ChessMatch:
 
 class ModelMoveSignals(QObject):
     completed = Signal(str, str)
-    review_completed = Signal(str)
+    review_completed = Signal(str, str)
 
 
 def request_model_move(
@@ -141,17 +142,19 @@ def request_model_move(
 
 def request_persona_review(
     base_url: str, signals: ModelMoveSignals, model: str, messages: list[dict],
-    temperature: float, context_tokens: int,
+    temperature: float, context_tokens: int, report=None,
 ):
+    outcomes = []
+    client = OllamaClient(base_url)
+    client.guardian_report = report
     try:
-        events = OllamaClient(base_url).stream_chat_events(
-            model, messages, temperature, think=False, timeout=60,
-            context_tokens=context_tokens, reply_tokens=320,
+        opinion = guarded_reply(
+            client, model, messages, temperature, think=False, timeout=60,
+            context_tokens=context_tokens, reply_tokens=320, on_result=outcomes.append,
         )
-        opinion = "".join(text for kind, text in events if kind == "content").strip()
     except (OllamaError, OSError, ValueError, TypeError, AttributeError):
         opinion = ""
-    signals.review_completed.emit(opinion)
+    signals.review_completed.emit(opinion or "", outcomes[-1] if outcomes else "")
 
 
 def describe_moves(game: Game) -> str:
@@ -393,18 +396,21 @@ class ChessDialog(QDialog):
         Thread(
             target=request_persona_review,
             args=(self.client.base_url, self.signals, model, messages,
-                  settings.get("temperature", 0.7), context_tokens),
+                  settings.get("temperature", 0.7), context_tokens, getattr(self.client, "guardian_report", None)),
             daemon=True,
         ).start()
 
-    def persona_review_ready(self, opinion: str):
+    def persona_review_ready(self, opinion: str, outcome: str):
         self.reviewing = False
         if opinion:
             self.review_status.setText(self.guest["name"])
+            if outcome == "corrected":
+                self.review_status.setText(self.review_status.text() + " · " + tr(NOTICE))
             self.review_text.setPlainText(opinion)
             self.review_text.show()
         else:
-            self.review_status.setText(tr("Não foi possível obter a opinião da persona."))
+            self.review_status.setText(tr(FALLBACK if outcome == "blocked" else
+                                          "Não foi possível obter a opinião da persona."))
         self.retry_review.setVisible(not opinion)
         self.refresh_board()
 
