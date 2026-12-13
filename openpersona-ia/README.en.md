@@ -76,6 +76,8 @@ Open **Tools → Interface language**, choose Portuguese, English, or Japanese, 
 - **Ask AI** offers shortcuts to summarize, explain more clearly, or give an example. **Create branch** opens another chat with the history up to the selected reply.
 - Use **Ask AI** to pin or unpin a completed response. Select it under **Chat → Pinned responses** to return to it, even after restarting the app.
 - Simple mode keeps the chat list, model selector, and conversation area in view.
+- Use **Chat → Hide chat** to hide a chat and **Hidden chats** to restore it. Use **Edit and resend** on a question to start a branch with the edited version.
+- **Manage models** lists local models and shows size and progress during downloads. The prompt library, persona memory, tags, and projects help organize your work.
 
 ### Generation
 
@@ -98,6 +100,18 @@ Open **Tools → OpenPersona Adaptive** to see CPU, RAM, GPUs, VRAM and installe
 Enable Adaptive to choose **Economy**, **Balanced**, **Performance** or **Automatic**. Automatic estimates whether the model fits in available memory and adjusts context and reply limits. Leave the limits on **Recommended** or enter custom values. OP respects the model's known context capacity, Light mode and the model profile. Estimates vary by driver, model and context. OP suggests an installed model and you choose which one to use.
 
 The preference applies to new chat and text-tool generations, is included in full backups and starts disabled. **Restore defaults** resets the dialog. Click **Apply** to save.
+
+### Performance and research
+
+Under **Tools → Performance**, **Free memory** unloads an idle model from Ollama. **Performance history** records time to first text, tokens per second, and peak VRAM when the driver reports it. On Linux, the **GPU monitor** also shows VRAM usage, GPU activity, and the context and token information Ollama reports.
+
+Under **Tools → Research and writing**:
+
+- **Draft and review** uses two personas to write and review a draft.
+- **Lesson mode** alternates explanations, questions, and feedback on your answers.
+- **Research notebook** collects pinned replies, supports notes, and links back to the chat.
+- **Prompt comparison** applies different instructions to the same task.
+- **Read local PDFs** answers using excerpts from a PDF with selectable text and cites the pages it used.
 
 ### Appearance
 
@@ -123,6 +137,8 @@ The browser works with the visible chats in the desktop database. Editing a mess
 
 Chess against Ollama is available on the web. Station Co-op, Museum of Lost Things, OpenPersona Society and model administration remain on desktop. Compatible browsers may offer PWA installation in secure contexts. The web app needs a connection to the computer to open chats and generate replies.
 
+If Mobile opens on the PC but fails on the phone, check that both devices are on the same private network and that the browser uses the protocol and port shown in the panel. If the default port fails, stop the server, try another free port such as `8080`, and use the new QR code.
+
 ## Backups
 
 **Export full backup** includes chats, attachments, the persona library, and voice and appearance preferences, including the background image. **Import backup** adds chats and personas and applies the preferences from the backup. Older backups can still restore chats and attachments.
@@ -138,6 +154,8 @@ The board validates moves, including castling, promotion, and en passant. The mo
 In **Games → Station Co-op**, match the symbol on your map with the color reported by your AI copilot to open three passages and find the exit. Each sector has 4 doors on Easy, 9 on Normal, or 16 on Hard, with 2, 3, or 4 distinct shapes and colors respectively. The copilot’s chance of reporting the wrong color in each sector is 0% on Easy, 25% on Normal, and 50% on Hard. The game reveals the lie when you open the correct door.
 
 In **Games → Museum of Lost Things**, choose one of three cases and ask the local AI witness up to seven questions on Easy, five on Normal, or three on Hard. Use the clues to identify the object and room in one guess.
+
+In Chess, use **Invite persona** to choose a saved persona or chat. The persona can review the whole match once it ends. In **Tic-tac-toe**, play three in a row against a local model. In **Gear Island**, take turns with the AI to build a machine by matching the symbols on its pieces.
 
 ### OpenPersona Society
 

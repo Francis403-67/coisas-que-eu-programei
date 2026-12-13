@@ -79,6 +79,8 @@ Abra **Ferramentas → Idioma da interface**, escolha português, inglês ou jap
 - Em **Pedir à IA**, fixe ou desafixe uma resposta concluída. Em **Conversa → Respostas fixadas**, escolha uma resposta para voltar a ela, mesmo depois de reabrir o aplicativo.
 - **Pedir à IA** oferece atalhos para resumir, explicar ou dar um exemplo. **Criar ramificação** abre outro chat com o histórico até a resposta escolhida.
 - Modo simples para manter à vista o histórico, a seleção de modelo e a área de conversa.
+- Use **Conversa → Ocultar conversa** para esconder um chat e **Conversas ocultas** para restaurá-lo. Use **Editar e reenviar** em uma pergunta para abrir uma ramificação com a edição.
+- **Gerenciar modelos** lista os modelos locais e permite baixar um modelo acompanhando o tamanho e o progresso. A biblioteca de prompts, a memória de persona, as etiquetas e os projetos ajudam a organizar o trabalho.
 
 ### Geração
 
@@ -101,6 +103,18 @@ Abra **Ferramentas → OpenPersona Adaptive** para ver CPU, RAM, GPUs, VRAM e os
 Ative a função para escolher **Econômico**, **Equilibrado**, **Desempenho** ou **Automático**. O Automático estima se o modelo cabe na memória livre e ajusta os limites de contexto e resposta. Use **Recomendado** para seguir a estimativa ou informe limites personalizados. O OP respeita a capacidade de contexto conhecida do modelo, o modo leve e o perfil do modelo. A recomendação é uma estimativa e depende do driver, do modelo e do contexto. O OP mostra um modelo instalado sugerido e você escolhe qual usar.
 
 A preferência vale para novas gerações do chat e das ferramentas de texto, é guardada no backup completo e começa desativada. **Restaurar padrões** volta a essas preferências na janela. Clique em **Aplicar** para gravar.
+
+### Desempenho e pesquisa
+
+Em **Ferramentas → Desempenho**, **Liberar memória** descarrega do Ollama um modelo que terminou de responder. **Histórico de desempenho** registra o tempo até o primeiro texto, a velocidade em tokens por segundo e, quando o driver informa o dado, o pico de VRAM. No Linux, **Monitor de GPU** também mostra o uso de VRAM, a atividade da placa e os dados de contexto e tokens que o Ollama disponibiliza.
+
+Em **Ferramentas → Pesquisa e escrita**:
+
+- **Rascunho e revisão** usa duas personas para redigir e revisar um texto.
+- **Modo aula** alterna explicações, perguntas e comentários sobre suas respostas.
+- **Caderno de pesquisa** reúne respostas fixadas e permite anotar e voltar à conversa.
+- **Comparador de prompts** aplica instruções diferentes à mesma tarefa.
+- **Leitura de PDFs locais** responde usando trechos de um PDF com texto selecionável e indica as páginas usadas.
 
 ### Aparência
 
@@ -126,6 +140,8 @@ O navegador acessa as conversas visíveis do mesmo banco do desktop. Edições c
 
 O Xadrez contra o Ollama funciona no navegador. Estação em Dupla, Museu das Coisas Perdidas e OpenPersona Society permanecem no desktop, assim como a administração dos modelos. Em contextos seguros, navegadores compatíveis podem oferecer a instalação como PWA. O aplicativo web precisa alcançar o computador para abrir conversas e gerar respostas.
 
+Se o Mobile abrir no PC e falhar no celular, confira se ambos estão na mesma rede privada e se o navegador abriu o endereço com o protocolo e a porta mostrados no painel. Se a porta padrão falhar, pare o servidor, teste outra porta livre, como `8080`, e use o novo QR.
+
 ## Backup
 
 **Exportar backup completo** inclui conversas, anexos, biblioteca de personas e preferências de voz e aparência, com a imagem de fundo. **Importar backup** adiciona as conversas e personas e aplica as preferências do arquivo. Backups antigos continuam importando conversas e anexos.
@@ -141,6 +157,8 @@ O tabuleiro valida os lances, incluindo roque, promoção e en passant. O modelo
 Em **Jogos → Estação em Dupla**, combine o símbolo do seu mapa com a cor informada pelo copiloto de IA para abrir três passagens e encontrar a saída. Cada setor tem 4 portas no Fácil, 9 no Normal ou 16 no Difícil, com 2, 3 ou 4 símbolos e cores, respectivamente. A chance de o copiloto indicar a cor errada em cada setor é de 0% no Fácil, 25% no Normal e 50% no Difícil. A mentira é revelada ao abrir a porta certa.
 
 Em **Jogos → Museu das Coisas Perdidas**, escolha um dos três casos e interrogue a testemunha interpretada pelo modelo local. Você tem até sete perguntas no Fácil, cinco no Normal e três no Difícil. Use as pistas para identificar o objeto e a sala em um único palpite.
+
+No Xadrez, use **Convidar persona** para escolher uma persona salva ou um chat. Ao final, a persona pode analisar a partida completa. Em **Jogo da Velha**, dispute três em linha contra um modelo local. Em **Ilha das Engrenagens**, monte uma máquina em turnos com a IA, combinando os símbolos das peças.
 
 ### OpenPersona Society
 
